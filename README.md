@@ -133,6 +133,7 @@ For the Edge Functions, set these in your Supabase project secrets:
 - `SNIPPE_WEBHOOK_SECRET` — Snippe webhook signing key from the Snippe dashboard
 - `AT_API_KEY` and `AT_USERNAME` — Africa's Talking SMS and voice API credentials
 - `AT_SHORTCODE` — optional SMS sender ID/shortcode
+- `AT_PHONE_NUMBER` — Africa's Talking voice number used as the outbound caller ID
 - `AT_USSD_TOKEN` — long random token used to protect the public USSD callback URL
 
-After configuring secrets, apply migrations and deploy `ussd-handler`, `send-booking-notification`, `create-payment-session`, and `snippe-webhook`. Set the Africa's Talking USSD callback to `https://<project-ref>.supabase.co/functions/v1/ussd-handler?token=<AT_USSD_TOKEN>`. Set `VITE_USSD_ENABLED=true` and `VITE_USSD_CODE` to the actual provisioned service code only after the provider confirms it is active. USSD request state is carried in Africa's Talking's cumulative `text` field.
+After configuring secrets, apply migrations and deploy `ussd-handler`, `send-booking-notification`, `create-payment-session`, `snippe-webhook`, and `post-booking-call`. Set the Africa's Talking USSD callback to `https://<project-ref>.supabase.co/functions/v1/ussd-handler?token=<AT_USSD_TOKEN>`. Set the voice number's callback URL to `https://<project-ref>.supabase.co/functions/v1/post-booking-call`. Set `VITE_USSD_ENABLED=true` and `VITE_USSD_CODE` to the actual provisioned service code only after the provider confirms it is active. USSD request state is carried in Africa's Talking's cumulative `text` field. Voice calls require a live Africa's Talking username, API key, and issued voice phone number; the voice sandbox does not place calls.

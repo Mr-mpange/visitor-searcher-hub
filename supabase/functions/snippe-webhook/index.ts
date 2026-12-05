@@ -136,6 +136,7 @@ serve(async (req) => {
                 Authorization: `Bearer ${serviceRoleKey}`,
               },
               body: JSON.stringify({
+                bookingId: booking.id,
                 customerPhone,
                 serviceName,
                 type: serviceType,

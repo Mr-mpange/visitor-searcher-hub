@@ -12,6 +12,7 @@ interface CallRequest {
   serviceName: string;
   type: 'accommodation' | 'ride' | 'event_hall';
   totalAmount: number;
+  bookingId?: string;
   checkIn?: string;
   checkOut?: string;
   startDate?: string;
@@ -31,6 +32,13 @@ const voiceMap: Record<Lang, string> = {
   pt: 'pt-BR-Standard-A',
   so: 'en-US-Standard-F', // Somali TTS not natively supported, fallback to English voice with Somali text
 };
+
+const xmlEscape = (value: string) => value
+  .replaceAll('&', '&amp;')
+  .replaceAll('<', '&lt;')
+  .replaceAll('>', '&gt;')
+  .replaceAll('"', '&quot;')
+  .replaceAll("'", '&apos;');
 
 function buildMessage(lang: Lang, body: CallRequest): string {
   const { serviceName, type, totalAmount, checkIn, checkOut, startDate, endDate, eventDate, guests, expectedGuests } = body;
@@ -88,12 +96,13 @@ serve(async (req) => {
 
     const url = new URL(req.url);
     const message = url.searchParams.get('message') || 'Thank you for booking with SafariStay!';
-    const voice = url.searchParams.get('voice') || 'en-US-Standard-F';
+    const requestedVoice = url.searchParams.get('voice') || voiceMap.en;
+    const voice = Object.values(voiceMap).includes(requestedVoice) ? requestedVoice : voiceMap.en;
 
     if (isActive === '1') {
       const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-  <Say voice="${voice}">${message}</Say>
+  <Say voice="${xmlEscape(voice)}">${xmlEscape(message)}</Say>
 </Response>`;
       return new Response(xml, { headers: { 'Content-Type': 'application/xml' } });
     }
@@ -106,12 +115,43 @@ serve(async (req) => {
 
   // JSON request - initiate the call
   try {
+    const supabaseUrl = Deno.env.get('SUPABASE_URL');
+    const anonKey = Deno.env.get('SUPABASE_ANON_KEY');
+    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+    const authorization = req.headers.get('Authorization') || '';
+    const bearer = authorization.match(/^Bearer\s+(.+)$/i)?.[1];
+    const isServiceCall = !!bearer && !!serviceRoleKey && bearer === serviceRoleKey;
+    if (!isServiceCall) {
+      if (!bearer || !supabaseUrl || !anonKey) {
+        return new Response(
+          JSON.stringify({ success: false, error: 'Authentication is required to request a voice call' }),
+          { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 401 }
+        );
+      }
+      const authResponse = await fetch(`${supabaseUrl}/auth/v1/user`, {
+        headers: { apikey: anonKey, Authorization: authorization },
+      });
+      if (!authResponse.ok) {
+        return new Response(
+          JSON.stringify({ success: false, error: 'Authentication is required to request a voice call' }),
+          { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 401 }
+        );
+      }
+    }
+
     const body: CallRequest = await req.json();
     const { customerPhone, language = 'en' } = body;
 
-    if (!customerPhone) {
+    if (!customerPhone || !/^\+[1-9]\d{7,14}$/.test(customerPhone)) {
       return new Response(
-        JSON.stringify({ success: false, error: 'Customer phone number is required' }),
+        JSON.stringify({ success: false, error: 'Customer phone number must be in international E.164 format' }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 400 }
+      );
+    }
+
+    if (!body.serviceName || !['accommodation', 'ride', 'event_hall'].includes(body.type) || !Number.isFinite(body.totalAmount)) {
+      return new Response(
+        JSON.stringify({ success: false, error: 'Booking details are incomplete' }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 400 }
       );
     }
@@ -127,18 +167,37 @@ serve(async (req) => {
       );
     }
 
+    if (atUsername === 'sandbox') {
+      return new Response(
+        JSON.stringify({ success: false, message: 'Africa\'s Talking voice sandbox is unavailable; configure live voice credentials to place calls' }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 503 }
+      );
+    }
+
+    const callerNumber = Deno.env.get('AT_PHONE_NUMBER') || '';
+    if (!/^\+[1-9]\d{7,14}$/.test(callerNumber)) {
+      return new Response(
+        JSON.stringify({ success: false, error: 'AT_PHONE_NUMBER must be an Africa\'s Talking voice number in E.164 format' }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 503 }
+      );
+    }
+
     const lang = (language || 'en') as Lang;
     const ttsMessage = buildMessage(lang, body);
     const voice = voiceMap[lang] || voiceMap.en;
 
-    const supabaseUrl = Deno.env.get('SUPABASE_URL');
-    const callbackUrl = `${supabaseUrl}/functions/v1/post-booking-call?` +
+    if (!supabaseUrl) {
+      return new Response(
+        JSON.stringify({ success: false, error: 'Supabase URL is not configured' }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 503 }
+      );
+    }
+
+    const callBackUrl = `${supabaseUrl}/functions/v1/post-booking-call?` +
       `message=${encodeURIComponent(ttsMessage)}` +
       `&voice=${encodeURIComponent(voice)}`;
 
-    const atVoiceUrl = atUsername === 'sandbox'
-      ? 'https://voice.sandbox.africastalking.com/call'
-      : 'https://voice.africastalking.com/call';
+    const atVoiceUrl = 'https://voice.africastalking.com/call';
 
     const callResponse = await fetch(atVoiceUrl, {
       method: 'POST',
@@ -150,16 +209,28 @@ serve(async (req) => {
       body: new URLSearchParams({
         username: atUsername,
         to: customerPhone,
-        ...(atUsername !== 'sandbox' ? { from: Deno.env.get('AT_PHONE_NUMBER') || '' } : {}),
-        callbackUrl,
+        from: callerNumber,
+        callBackUrl,
+        ...(body.bookingId ? { clientRequestId: body.bookingId } : {}),
       }),
     });
 
-    const result = await callResponse.json();
-    console.log(`Voice call initiated (${lang}):`, result);
+    const result = await callResponse.json().catch(() => ({}));
+    const accepted = callResponse.ok && result?.errorMessage === 'None' &&
+      Array.isArray(result?.entries) && result.entries.some((entry: { status?: string }) => entry.status === 'Queued');
+    if (!accepted) {
+      console.error('Africa\'s Talking did not queue voice call:', { status: callResponse.status, errorMessage: result?.errorMessage });
+      return new Response(
+        JSON.stringify({ success: false, error: result?.errorMessage || 'Voice call was not queued' }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 502 }
+      );
+    }
+
+    const callStatus = result.entries.find((entry: { status?: string }) => entry.status === 'Queued')?.status;
+    console.log(`Voice call queued (${lang}, ${callStatus})`);
 
     return new Response(
-      JSON.stringify({ success: true, message: `Voice call initiated (${lang})`, result }),
+      JSON.stringify({ success: true, message: `Voice call queued (${lang})`, status: callStatus }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 200 }
     );
 
