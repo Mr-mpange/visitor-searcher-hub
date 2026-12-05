@@ -48,6 +48,10 @@ export function formatProviderFailure(error: unknown, metaCodes: unknown): strin
   return details.join(" ").slice(0, 120) || "failed";
 }
 
+export function geminiFunctionResponseTurn(parts: Record<string, unknown>[]): Record<string, unknown> {
+  return { role: "user", parts };
+}
+
 export type AssistantProvider = "openai" | "gemini" | "none";
 
 export function selectAssistantProvider(openAiConfigured: boolean, geminiConfigured: boolean): AssistantProvider {

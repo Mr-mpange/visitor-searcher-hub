@@ -1,5 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { canFallbackToGemini, explicitlyConfirmed, includesCalendarDate, isPaymentClaim, normalizePhone, selectAssistantProvider, validISODate } from "./logic.ts";
+import { canFallbackToGemini, explicitlyConfirmed, geminiFunctionResponseTurn, includesCalendarDate, isPaymentClaim, normalizePhone, selectAssistantProvider, validISODate } from "./logic.ts";
 
 export type Channel = "whatsapp" | "sms";
 type ServiceType = "accommodation" | "ride" | "event_hall";
@@ -378,7 +378,7 @@ export async function generateAssistantReply(supabase: ReturnType<typeof createA
       const result = await runTool(supabase, phone, channel, userText, String(call.name || ""), args, state);
       functionResponses.push({ functionResponse: { name: String(call.name || ""), response: result } });
     }
-    geminiContents.push({ role: "function", parts: functionResponses });
+    geminiContents.push(geminiFunctionResponseTurn(functionResponses));
   }
   throw new Error("Gemini exceeded tool-call limit");
 }

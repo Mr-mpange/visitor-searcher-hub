@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canFallbackToGemini, constantTimeHexEqual, explicitlyConfirmed, extractGhalaInbound, formatProviderFailure, includesCalendarDate, isPaymentClaim, normalizePhone, selectAssistantProvider, validISODate, verifyGhalaSignature } from "../../supabase/functions/_shared/logic";
+import { canFallbackToGemini, constantTimeHexEqual, explicitlyConfirmed, extractGhalaInbound, formatProviderFailure, geminiFunctionResponseTurn, includesCalendarDate, isPaymentClaim, normalizePhone, selectAssistantProvider, validISODate, verifyGhalaSignature } from "../../supabase/functions/_shared/logic";
 
 describe("booking assistant input validation", () => {
   it("normalizes Tanzanian numbers consistently across SMS and WhatsApp", () => {
@@ -63,6 +63,11 @@ describe("booking assistant input validation", () => {
     expect(formatProviderFailure("Account locked. Check your WhatsApp Business account status.", [131031]))
       .toBe("131031 Account locked. Check your WhatsApp Business account status.");
     expect(formatProviderFailure(null, null)).toBe("failed");
+  });
+
+  it("sends Gemini function results as a user turn", () => {
+    const parts = [{ functionResponse: { name: "search_options", response: { options: [] } } }];
+    expect(geminiFunctionResponseTurn(parts)).toEqual({ role: "user", parts });
   });
 
   it("verifies timestamped Ghala HMACs against the exact raw body", async () => {
