@@ -167,11 +167,29 @@ serve(async (req) => {
     if (decisionIndex < 0) return reply("CON Reply 1 to send the request or 0 to cancel.");
     if (parts[decisionIndex] === "0") return reply("END Booking request cancelled.");
 
-    const { data: existingBooking, error: existingBookingError } = await supabase.from("bookings")
+    let { data: existingBooking, error: existingBookingError } = await supabase.from("bookings")
       .select("id,status,payment_checkout_url")
       .eq("ussd_session_id", sessionId)
       .maybeSingle();
     if (existingBookingError) throw existingBookingError;
+    // A guest may restart the USSD menu after a timeout or missed SMS. Reuse
+    // their own matching pending hold so the second session can continue to
+    // payment instead of colliding with the availability guard.
+    if (!existingBooking) {
+      let pendingQuery = supabase.from("bookings")
+        .select("id,status,payment_checkout_url")
+        .eq("customer_phone", phoneNumber)
+        .eq("service_id", listing.id)
+        .eq("service_type", kind)
+        .eq("status", "pending")
+        .gt("created_at", new Date(Date.now() - 60 * 60 * 1000).toISOString());
+      pendingQuery = kind === "accommodation"
+        ? pendingQuery.eq("check_in", date).eq("check_out", endDate)
+        : pendingQuery.eq("start_date", date).eq("end_date", endDate);
+      const pending = await pendingQuery.order("created_at", { ascending: false }).limit(1).maybeSingle();
+      if (pending.error) throw pending.error;
+      existingBooking = pending.data;
+    }
     if (existingBooking?.status === "confirmed") return reply(`END Payment received. Your booking is confirmed. Ref ${existingBooking.id.slice(0, 8)}.`);
     if (existingBooking?.status === "cancelled") return reply("END This booking request was cancelled. Please start again.");
 
