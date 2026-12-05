@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createAdminClient, processGuestMessage } from "../_shared/assistant.ts";
-import { extractGhalaInbound, verifyGhalaSignature } from "../_shared/logic.ts";
+import { extractGhalaInbound, formatProviderFailure, verifyGhalaSignature } from "../_shared/logic.ts";
 
 function asObject(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -25,7 +25,7 @@ async function processEvent(supabase: ReturnType<typeof createAdminClient>, even
     const status = String(message.status || data.status || payload.status || "").toUpperCase();
     const allowed = ["SENT", "DELIVERED", "READ", "PLAYED", "FAILED"].includes(status) ? status : "unknown";
     if (providerMessageId) {
-      await supabase.from("booking_assistant_outbox").update({ delivery_status: allowed, last_error_code: allowed === "FAILED" ? String(message.failure_reason || data.failure_reason || "failed").slice(0, 120) : null, updated_at: new Date().toISOString() }).eq("channel", "whatsapp").eq("provider_message_id", providerMessageId);
+      await supabase.from("booking_assistant_outbox").update({ delivery_status: allowed, last_error_code: allowed === "FAILED" ? formatProviderFailure(message.error || data.error || message.failure_reason || data.failure_reason, message.meta_codes || data.meta_codes) : null, updated_at: new Date().toISOString() }).eq("channel", "whatsapp").eq("provider_message_id", providerMessageId);
     }
     await supabase.from("booking_assistant_events").update({ status: "processed", processed_at: new Date().toISOString() }).eq("provider", "ghala").eq("delivery_id", deliveryId);
     return;

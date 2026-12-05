@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canFallbackToGemini, constantTimeHexEqual, explicitlyConfirmed, extractGhalaInbound, includesCalendarDate, isPaymentClaim, normalizePhone, selectAssistantProvider, validISODate, verifyGhalaSignature } from "../../supabase/functions/_shared/logic";
+import { canFallbackToGemini, constantTimeHexEqual, explicitlyConfirmed, extractGhalaInbound, formatProviderFailure, includesCalendarDate, isPaymentClaim, normalizePhone, selectAssistantProvider, validISODate, verifyGhalaSignature } from "../../supabase/functions/_shared/logic";
 
 describe("booking assistant input validation", () => {
   it("normalizes Tanzanian numbers consistently across SMS and WhatsApp", () => {
@@ -57,6 +57,12 @@ describe("booking assistant input validation", () => {
         contact: { phone_number: "255683859574", name: "Guest" },
       },
     })).toEqual({ phone: "+255683859574", text: "hi", id: "message-id" });
+  });
+
+  it("keeps provider failure details from Ghala delivery status events", () => {
+    expect(formatProviderFailure("Account locked. Check your WhatsApp Business account status.", [131031]))
+      .toBe("131031 Account locked. Check your WhatsApp Business account status.");
+    expect(formatProviderFailure(null, null)).toBe("failed");
   });
 
   it("verifies timestamped Ghala HMACs against the exact raw body", async () => {

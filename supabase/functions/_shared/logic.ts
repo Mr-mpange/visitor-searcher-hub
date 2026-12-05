@@ -35,6 +35,19 @@ export function extractGhalaInbound(payload: unknown): { phone: string; text: st
   return { phone: normalizePhone(phone), text: text.trim(), id: String(rawId) };
 }
 
+export function formatProviderFailure(error: unknown, metaCodes: unknown): string {
+  const details: string[] = [];
+  if (Array.isArray(metaCodes)) details.push(...metaCodes.filter((code) => typeof code === "string" || typeof code === "number").map(String));
+  if (typeof error === "string" && error.trim()) details.push(error.trim());
+  else if (error && typeof error === "object") {
+    const value = error as Record<string, unknown>;
+    const message = typeof value.message === "string" ? value.message : typeof value.error === "string" ? value.error : "";
+    if (message) details.push(message.trim());
+    if (typeof value.code === "string" || typeof value.code === "number") details.push(String(value.code));
+  }
+  return details.join(" ").slice(0, 120) || "failed";
+}
+
 export type AssistantProvider = "openai" | "gemini" | "none";
 
 export function selectAssistantProvider(openAiConfigured: boolean, geminiConfigured: boolean): AssistantProvider {
