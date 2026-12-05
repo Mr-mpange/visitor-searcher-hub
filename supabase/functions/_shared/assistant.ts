@@ -481,7 +481,7 @@ async function continueAccommodationSearchFromReply(
   const priorRequest = priorState.request || {};
   const request = { ...priorRequest, service_type: "accommodation", check_in: checkIn, check_out: checkOut, guests, dates_confirmed: true };
   const options = await getListings(supabase, request);
-  let reply: string;
+  let reply: string | null = null;
   if (!options.length) {
     reply = `I checked ${checkIn} to ${checkOut} for ${guests} guest${guests === 1 ? "" : "s"}, but no available accommodation matched. Would you like different dates or a city?`;
   } else {
@@ -498,6 +498,69 @@ async function continueAccommodationSearchFromReply(
   return reply;
 }
 
+function formatSwahiliDate(iso: string): string {
+  return new Intl.DateTimeFormat("sw-TZ", { timeZone: "Africa/Dar_es_Salaam", weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(new Date(`${iso}T12:00:00+03:00`));
+}
+
+async function beginSwahiliStayIntake(
+  supabase: ReturnType<typeof createAdminClient>, phone: string, channel: Channel, text: string,
+): Promise<string | null> {
+  if (!/\b(hoteli|hotel|chumba|malazi|kulala|lodge)\b/i.test(text)) return null;
+  const checkInToken = /\bkeshokutwa\b/i.test(text) ? 2 : /\bkesho\b/i.test(text) ? 1 : /\bleo\b/i.test(text) ? 0 : null;
+  const checkoutJ = text.match(/\bj([1-7])\b/i);
+  const checkoutWeekday = text.match(/\b(jumatatu|jumanne|jumatano|alhamisi|ijumaa|jumamosi|jumapili)\b/i);
+  if (checkInToken === null || (!checkoutJ && !checkoutWeekday)) return null;
+
+  const checkInDate = new Date(`${currentTzDate()}T00:00:00Z`);
+  checkInDate.setUTCDate(checkInDate.getUTCDate() + checkInToken);
+  const checkIn = checkInDate.toISOString().slice(0, 10);
+  const weekdayIndex = checkoutJ ? Number(checkoutJ[1]) % 7 : ({ jumapili: 0, jumatatu: 1, jumanne: 2, jumatano: 3, alhamisi: 4, ijumaa: 5, jumamosi: 6 } as Record<string, number>)[checkoutWeekday![1].toLowerCase()];
+  let daysUntilCheckout = (weekdayIndex - checkInDate.getUTCDay() + 7) % 7;
+  if (daysUntilCheckout === 0) daysUntilCheckout = 7;
+  const checkOutDate = new Date(checkInDate);
+  checkOutDate.setUTCDate(checkOutDate.getUTCDate() + daysUntilCheckout);
+  const checkOut = checkOutDate.toISOString().slice(0, 10);
+  const state = { request: { service_type: "accommodation", check_in: checkIn, check_out: checkOut, dates_confirmed: false, room_count: 1 }, awaiting_local_swahili_confirmation: true };
+  const reply = `Nimeelewa: hoteli, chumba 1. Kuingia ${formatSwahiliDate(checkIn)}, kutoka ${formatSwahiliDate(checkOut)} (${checkoutJ ? `J${checkoutJ[1]}` : checkoutWeekday![1]}). Je, tarehe hizi ziko sawa? Tafadhali taja pia idadi ya wageni.`;
+  const { data: prior } = await supabase.from("booking_assistant_conversations").select("history").eq("customer_phone", phone).eq("channel", channel).maybeSingle();
+  const history = Array.isArray(prior?.history) ? prior.history : [];
+  const { error } = await supabase.from("booking_assistant_conversations").upsert({ customer_phone: phone, channel, state, history: [...history, { role: "user", content: text }, { role: "assistant", content: reply }].slice(-12), last_inbound_at: new Date().toISOString(), updated_at: new Date().toISOString() }, { onConflict: "customer_phone,channel" });
+  if (error) throw error;
+  return reply;
+}
+
+async function continueSwahiliStayIntake(
+  supabase: ReturnType<typeof createAdminClient>, phone: string, channel: Channel, text: string,
+): Promise<string | null> {
+  const { data: conversation, error } = await supabase.from("booking_assistant_conversations").select("state,history").eq("customer_phone", phone).eq("channel", channel).maybeSingle();
+  if (error) throw error;
+  const state = (conversation?.state || {}) as Context & { awaiting_local_swahili_confirmation?: boolean };
+  if (!state.awaiting_local_swahili_confirmation || !state.request?.check_in || !state.request?.check_out) return null;
+  const numberWords: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, mmoja: 1, wawili: 2, watatu: 3, wanne: 4, watano: 5 };
+  const guestMatch = text.match(/\b(?:wageni|watu|mgeni|guest|guests|people)\s*(?:ni\s*)?(\d+|mmoja|wawili|watatu|wanne|watano|one|two|three|four|five)\b/i)
+    || text.match(/\b(\d+|mmoja|wawili|watatu|wanne|watano|one|two|three|four|five)\s+(?:wageni|watu|mgeni|guests?|people)\b/i);
+  const token = guestMatch?.[1]?.toLowerCase();
+  const guests = token ? Number(token) || numberWords[token] || 0 : 0;
+  const affirmative = /\b(ndiyo|ndio|sawa|naam|yes|correct|zipo sawa)\b/i.test(text) && !/\b(sio|si\s+sawa|hapana|no|not)\b/i.test(text);
+  if (guests < 1 || guests > 30 || !affirmative) {
+    const reply = guests ? `Asante. Tafadhali thibitisha tarehe hizi: kuingia ${formatSwahiliDate(String(state.request.check_in))}, kutoka ${formatSwahiliDate(String(state.request.check_out))}.` : `Tafadhali taja wageni wangapi, na uthibitishe tarehe: kuingia ${formatSwahiliDate(String(state.request.check_in))}, kutoka ${formatSwahiliDate(String(state.request.check_out))}.`;
+    const history = Array.isArray(conversation?.history) ? conversation.history : [];
+    const { error: saveError } = await supabase.from("booking_assistant_conversations").upsert({ customer_phone: phone, channel, state, history: [...history, { role: "user", content: text }, { role: "assistant", content: reply }].slice(-12), last_inbound_at: new Date().toISOString(), updated_at: new Date().toISOString() }, { onConflict: "customer_phone,channel" });
+    if (saveError) throw saveError;
+    return reply;
+  }
+  const request = { ...state.request, guests, dates_confirmed: true };
+  const options = await getListings(supabase, request);
+  const reply = options.length
+    ? `Asante. Nimepata malazi haya kwa tarehe ulizothibitisha (${formatSwahiliDate(String(request.check_in))} hadi ${formatSwahiliDate(String(request.check_out))}), wageni ${guests}:\n${options.slice(0, 3).map((option, index) => `${index + 1}. ${option.title}, ${option.city} — TSh ${Math.round(Number(option.price_per_night || 0) * (Date.parse(`${request.check_out}T00:00:00Z`) - Date.parse(`${request.check_in}T00:00:00Z`)) / 86400000).toLocaleString("en-US")} jumla`).join("\n")}\nJibu namba ya chaguo.`
+    : `Samahani, hakuna malazi yaliyo wazi kwa tarehe hizo kwa wageni ${guests}. Ungependa kujaribu tarehe au mji mwingine?`;
+  const savedState = { ...state, request, options: options.slice(0, 5), awaiting_local_swahili_confirmation: false, selected: undefined, quote: undefined, awaiting_confirmation: false };
+  const history = Array.isArray(conversation?.history) ? conversation.history : [];
+  const { error: saveError } = await supabase.from("booking_assistant_conversations").upsert({ customer_phone: phone, channel, state: savedState, history: [...history, { role: "user", content: text }, { role: "assistant", content: reply }].slice(-12), last_inbound_at: new Date().toISOString(), updated_at: new Date().toISOString() }, { onConflict: "customer_phone,channel" });
+  if (saveError) throw saveError;
+  return reply;
+}
+
 export async function processGuestMessage(channel: Channel, rawPhone: string, text: string, deliveryId: string, linkId?: string): Promise<void> {
   const phone = normalizePhone(rawPhone);
   const supabase = createAdminClient();
@@ -510,6 +573,10 @@ export async function processGuestMessage(channel: Channel, rawPhone: string, te
       : await bookingCommand(supabase, phone, verb as "STATUS" | "PAY", reference);
   } else if (/^(hi|hello|hey|habari|hujambo|mambo|jambo|shikamoo)[!.?\s]*$/i.test(text.trim())) {
     reply = "Hello! Karibu SafariStay. I can help you find accommodation, rides, or event venues in Tanzania. Tell me your destination and dates in English or Kiswahili.";
+  } else if ((reply = await continueSwahiliStayIntake(supabase, phone, channel, text)) !== null) {
+    // The guest is answering a locally tracked Swahili accommodation clarification.
+  } else if ((reply = await beginSwahiliStayIntake(supabase, phone, channel, text)) !== null) {
+    // Relative Swahili dates are resolved in Tanzania time and confirmed before search.
   } else if (isPaymentClaim(text)) {
     // A claim or screenshot can only trigger a server-side status check. It can
     // never alter the reservation's paid/confirmed state.
@@ -541,5 +608,5 @@ export async function processGuestMessage(channel: Channel, rawPhone: string, te
       }
     }
   }
-  await sendReply(channel, phone, reply, `${channel}-${deliveryId}`, linkId);
+  await sendReply(channel, phone, reply || "Samahani, huduma ya mazungumzo haipatikani kwa sasa. Tuma HELP, STATUS, au PAY.", `${channel}-${deliveryId}`, linkId);
 }
