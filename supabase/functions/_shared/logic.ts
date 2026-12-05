@@ -1,0 +1,45 @@
+export function normalizePhone(value: string): string {
+  const digits = value.replace(/\D/g, "");
+  if (digits.startsWith("00")) return `+${digits.slice(2)}`;
+  if (digits.length === 9) return `+255${digits}`;
+  if (digits.startsWith("0") && digits.length === 10) return `+255${digits.slice(1)}`;
+  return `+${digits}`;
+}
+
+export function explicitlyConfirmed(message: string): boolean {
+  const normalized = message.trim().toLowerCase().replace(/[.!]+$/g, "");
+  if (/\b(if|but|unless|maybe|not yet|sijui|labda|baadaye)\b/.test(normalized)) return false;
+  return /^(?:(?:yes|yeah|yep|ndiyo|ndio|sawa|endelea|nakubali|nathibitisha)(?:[, ]+(?:book it|confirm(?: it)?|go ahead|proceed|those dates(?: are correct| are fine)?|tarehe hizo(?: ziko sawa)?))?|book it|confirm(?: it)?|go ahead|proceed)( please)?$/i.test(normalized);
+}
+
+export function isPaymentClaim(message: string): boolean {
+  return /\b(?:nimelipa|nimeshalipa|nimelipia|nimetuma malipo|nimelipa tayari|i paid|i have paid|payment screenshot|screenshot ya malipo|nimelipa kwa simu)\b/i.test(message);
+}
+
+export function includesCalendarDate(text: string): boolean {
+  return /\b20\d{2}-\d{2}-\d{2}\b/.test(text) || /\b\d{1,2}(?:st|nd|rd|th)?\s+(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|mwezi)\b/i.test(text) || /\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}\b/i.test(text);
+}
+
+export function validISODate(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const d = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(d.valueOf()) && d.toISOString().slice(0, 10) === value;
+}
+
+export function constantTimeHexEqual(expected: string, received: string): boolean {
+  const left = expected.toLowerCase();
+  const right = received.toLowerCase().replace(/^sha256=/, "");
+  if (!/^[a-f0-9]+$/.test(right) || left.length !== right.length) return false;
+  let diff = 0;
+  for (let i = 0; i < left.length; i++) diff |= left.charCodeAt(i) ^ right.charCodeAt(i);
+  return diff === 0;
+}
+
+export async function verifyGhalaSignature(rawBody: string, timestamp: string, signature: string, secret: string, nowMs = Date.now()): Promise<boolean> {
+  const seconds = Number(timestamp);
+  if (!Number.isFinite(seconds) || Math.abs(nowMs / 1000 - seconds) > 300) return false;
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const digest = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${timestamp}.${rawBody}`));
+  const expected = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  return constantTimeHexEqual(expected, signature);
+}

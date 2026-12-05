@@ -52,8 +52,6 @@ serve(async (req) => {
     }
 
     const body = JSON.parse(rawBody);
-    console.log('Verified Snippe webhook received:', body.type || req.headers.get('X-Webhook-Event'));
-
     const eventType = req.headers.get('X-Webhook-Event') || body.type;
 
     const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -65,69 +63,52 @@ serve(async (req) => {
     if (eventType === 'payment.completed') {
       const payment = body.data;
       const bookingId = payment?.metadata?.booking_id;
+      const paymentReference = String(payment?.reference || '');
+      const paidAmount = Number(payment?.amount?.value);
+      const currency = String(payment?.amount?.currency || '');
 
-      if (bookingId) {
-        // Update booking status to confirmed
-        const { data: confirmedBooking, error } = await supabase
-          .from('bookings')
-          .update({ status: 'confirmed' })
-          .eq('id', bookingId)
-          .eq('status', 'pending')
-          .select('id')
-          .maybeSingle();
-
-        if (error) {
-          console.error('Error updating booking:', error);
-        } else if (confirmedBooking) {
-          console.log(`Booking ${bookingId} confirmed via Snippe payment`);
+      if (bookingId && paymentReference && Number.isFinite(paidAmount)) {
+        const { data: verification, error } = await supabase.rpc('assistant_verify_payment', {
+          p_booking_id: bookingId,
+          p_reference: paymentReference,
+          p_paid_amount: paidAmount,
+          p_currency: currency,
+          p_event_id: String(body.id || ''),
+        });
+        if (error) throw error;
+        if (!verification?.verified) {
+          console.error('Verified Snippe event did not match a booking payment', { bookingId });
         } else {
-          console.log(`Booking ${bookingId} was already processed or is no longer pending`);
-        }
-
-        // Fetch full booking details
-        const { data: booking } = confirmedBooking ? await supabase
-          .from('bookings')
-          .select('*')
-          .eq('id', bookingId)
-          .maybeSingle() : { data: null };
-
-        if (booking && payment?.metadata) {
-          const customerPhone = payment.customer_phone || payment?.customer?.phone || booking.customer_phone || '';
-          const customerEmail = payment.customer_email || payment?.customer?.email || '';
-          const serviceName = payment.metadata.service_name || 'SafariStay booking';
-          const serviceType = payment.metadata.service_type || booking.service_type;
+          const { data: booking, error: bookingError } = await supabase.from('bookings').select('*').eq('id', bookingId).single();
+          if (bookingError) throw bookingError;
+          const customerPhone = booking.customer_phone || '';
+          const serviceType = booking.service_type;
+          const listingTable = serviceType === 'accommodation' ? 'accommodations' : serviceType === 'ride' ? 'rides' : 'event_halls';
+          const { data: listing, error: listingError } = await supabase.from(listingTable).select('title').eq('id', booking.service_id).maybeSingle();
+          if (listingError) throw listingError;
+          const serviceName = listing?.title || 'SafariStay booking';
           const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
-
-          // Detect language: default to Swahili for TZ numbers, English otherwise
           const language = customerPhone.startsWith('+255') ? 'sw' : 'en';
 
-          // 1. Send thank-you SMS + email notification
-          await fetch(`${supabaseUrl}/functions/v1/send-booking-notification`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              apikey: serviceRoleKey,
-              Authorization: `Bearer ${serviceRoleKey}`,
-            },
-            body: JSON.stringify({
-              type: serviceType,
-              serviceName,
-              customerPhone,
-              customerEmail,
-              totalAmount: booking.total_amount,
-              bookingStatus: 'confirmed',
-              bookingId: booking.id,
-              checkIn: booking.check_in,
-              checkOut: booking.check_out,
-              startDate: booking.start_date,
-              endDate: booking.end_date,
-              guests: booking.guests,
-              language,
-            }),
-          }).catch(err => console.log('SMS notification error:', err));
+          if (booking.assistant_channel && customerPhone) {
+            const { sendReply } = await import('../_shared/assistant.ts');
+            const receipt = `SafariStay: Malipo yamethibitishwa. Nafasi yako ${booking.id.slice(0, 8)} imethibitishwa. Jumla: TSh ${booking.total_amount}. / Payment verified. Booking ${booking.id.slice(0, 8)} is confirmed for TSh ${booking.total_amount}.`;
+            await sendReply(booking.assistant_channel, customerPhone, receipt, `booking-paid-${booking.id}`).catch(() => {
+              console.error('Assistant booking confirmation could not be queued', { bookingId });
+            });
+          } else if (verification.confirmed_now && customerPhone) {
+            await fetch(`${supabaseUrl}/functions/v1/send-booking-notification`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', apikey: serviceRoleKey, Authorization: `Bearer ${serviceRoleKey}` },
+              body: JSON.stringify({
+                type: serviceType, serviceName, customerPhone, totalAmount: booking.total_amount,
+                bookingStatus: 'confirmed', bookingId: booking.id, checkIn: booking.check_in, checkOut: booking.check_out,
+                startDate: booking.start_date, endDate: booking.end_date, guests: booking.guests, language,
+              }),
+            }).catch(() => console.error('Payment SMS notification failed', { bookingId }));
+          }
 
-          // 2. Trigger bilingual voice call (thank you + welcome back)
-          if (customerPhone) {
+          if (verification.confirmed_now && customerPhone) {
             await fetch(`${supabaseUrl}/functions/v1/post-booking-call`, {
               method: 'POST',
               headers: {
@@ -148,29 +129,21 @@ serve(async (req) => {
                 guests: booking.guests,
                 language,
               }),
-            }).catch(err => console.log('Voice call trigger error:', err));
+            }).catch(() => console.error('Voice call trigger failed', { bookingId: booking.id }));
           }
         }
       }
     } else if (['payment.failed', 'payment.expired', 'payment.voided'].includes(eventType)) {
-      const payment = body.data;
-      const bookingId = payment?.metadata?.booking_id;
-      if (bookingId) {
-        await supabase
-          .from('bookings')
-          .update({ status: 'cancelled' })
-          .eq('id', bookingId)
-          .eq('status', 'pending');
-        console.log(`Booking ${bookingId} cancelled due to ${eventType}`);
-      }
+      // Payment failure does not cancel a reservation or prove a refund. Keep it pending/unpaid.
+      console.log('Snippe payment was not completed; reservation remains pending');
     }
 
     return new Response(JSON.stringify({ received: true }), {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
-  } catch (error) {
-    console.error('Webhook error:', error);
-    return new Response(JSON.stringify({ error: error.message }), {
+  } catch {
+    console.error('Snippe webhook processing failed');
+    return new Response(JSON.stringify({ error: 'Webhook processing failed' }), {
       status: 500,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });

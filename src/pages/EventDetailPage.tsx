@@ -294,7 +294,7 @@ const EventDetailPage = () => {
             eventDate: eventDateStr,
             expectedGuests,
             redirectUrl: confirmationBase + '?' + new URLSearchParams({
-              status: 'confirmed',
+              status: 'pending_payment',
               serviceName: hall.title,
               serviceType: 'event_hall',
               totalAmount: String(totalAmount),

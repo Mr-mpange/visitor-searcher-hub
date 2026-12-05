@@ -292,7 +292,7 @@ const RideDetailPage = () => {
             startDate: startDateStr,
             endDate: endDateStr,
             redirectUrl: confirmationBase + '?' + new URLSearchParams({
-              status: 'confirmed',
+              status: 'pending_payment',
               serviceName: ride.title,
               serviceType: 'ride',
               totalAmount: String(totalAmount),

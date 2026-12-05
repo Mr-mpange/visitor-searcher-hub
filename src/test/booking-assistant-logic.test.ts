@@ -1,0 +1,54 @@
+import { describe, expect, it } from "vitest";
+import { constantTimeHexEqual, explicitlyConfirmed, includesCalendarDate, isPaymentClaim, normalizePhone, validISODate, verifyGhalaSignature } from "../../supabase/functions/_shared/logic";
+
+describe("booking assistant input validation", () => {
+  it("normalizes Tanzanian numbers consistently across SMS and WhatsApp", () => {
+    expect(normalizePhone("0683859574")).toBe("+255683859574");
+    expect(normalizePhone("255683859574")).toBe("+255683859574");
+    expect(normalizePhone("+255 683 859 574")).toBe("+255683859574");
+    expect(normalizePhone("006836000000")).toBe("+6836000000");
+  });
+
+  it("accepts explicit English and Swahili confirmations only", () => {
+    expect(explicitlyConfirmed("Yes, book it")).toBe(true);
+    expect(explicitlyConfirmed("Ndiyo")).toBe(true);
+    expect(explicitlyConfirmed("Sawa, tarehe hizo ziko sawa")).toBe(true);
+    expect(explicitlyConfirmed("Yes, but I need to check")).toBe(false);
+    expect(explicitlyConfirmed("Maybe later")).toBe(false);
+  });
+
+  it("routes payment claims and screenshots to verified status lookup", () => {
+    expect(isPaymentClaim("nimelipa tayari")).toBe(true);
+    expect(isPaymentClaim("I sent a payment screenshot")).toBe(true);
+    expect(isPaymentClaim("I will pay tomorrow")).toBe(false);
+  });
+
+  it("requires relative weekday dates to be confirmed and validates ISO dates", () => {
+    expect(includesCalendarDate("chumba Jumamosi hadi Jumapili")).toBe(false);
+    expect(includesCalendarDate("Saturday 2026-12-12 to 2026-12-13")).toBe(true);
+    expect(includesCalendarDate("13 December mpaka 14 December")).toBe(true);
+    expect(validISODate("2026-12-13")).toBe(true);
+    expect(validISODate("2026-02-30")).toBe(false);
+    expect(validISODate("next Saturday")).toBe(false);
+  });
+
+  it("compares Ghala signatures as exact hex values", () => {
+    expect(constantTimeHexEqual("aabbcc", "sha256=AABBCC")).toBe(true);
+    expect(constantTimeHexEqual("aabbcc", "aabbcd")).toBe(false);
+    expect(constantTimeHexEqual("aabbcc", "aabbc")).toBe(false);
+    expect(constantTimeHexEqual("aabbcc", "not-hex")).toBe(false);
+  });
+
+  it("verifies timestamped Ghala HMACs against the exact raw body", async () => {
+    const rawBody = '{ "type":"message.received", "data": {"text":"Habari"} }';
+    const timestamp = "1796500000";
+    const nowMs = Number(timestamp) * 1000;
+    const secret = "fixture-ghala-webhook-secret";
+    const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    const digest = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${timestamp}.${rawBody}`));
+    const signature = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+    expect(await verifyGhalaSignature(rawBody, timestamp, `sha256=${signature}`, secret, nowMs)).toBe(true);
+    expect(await verifyGhalaSignature(`${rawBody} `, timestamp, signature, secret, nowMs)).toBe(false);
+    expect(await verifyGhalaSignature(rawBody, timestamp, signature, secret, nowMs + 301_000)).toBe(false);
+  });
+});

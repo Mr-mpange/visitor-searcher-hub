@@ -336,7 +336,7 @@ const AccommodationDetailPage = () => {
             checkOut: checkOutStr,
             guests,
             redirectUrl: confirmationBase + '?' + new URLSearchParams({
-              status: 'confirmed',
+              status: 'pending_payment',
               serviceName: accommodation.title,
               serviceType: 'accommodation',
               totalAmount: String(totalAmount),

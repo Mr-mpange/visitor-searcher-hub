@@ -1,119 +1,57 @@
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-
-type IncomingSms = {
-  from?: string;
-  text?: string;
-  linkId?: string;
-  linkid?: string;
-  id?: string;
-  date?: string;
-  to?: string;
-};
-
-const HELP = "SafariStay SMS: Reply STATUS for recent bookings, PAY for your latest payment link, or HELP for this menu.";
-
-function normalizePhone(value: string): string {
-  const digits = value.replace(/\D/g, "");
-  if (digits.startsWith("00")) return `+${digits.slice(2)}`;
-  if (digits.length === 9) return `+255${digits}`;
-  if (digits.startsWith("0") && digits.length === 10) return `+255${digits.slice(1)}`;
-  return `+${digits}`;
-}
-
-async function parseIncoming(req: Request): Promise<IncomingSms> {
-  const type = req.headers.get("content-type") || "";
-  if (type.includes("application/json")) return await req.json();
-  const params = new URLSearchParams(await req.text());
-  return Object.fromEntries(params.entries());
-}
+import { createAdminClient, processGuestMessage } from "../_shared/assistant.ts";
 
 serve(async (req) => {
   if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
-
-  const expectedToken = Deno.env.get("AT_SMS_CALLBACK_TOKEN");
-  if (!expectedToken) return new Response("SMS callback is not configured", { status: 503 });
-  if (new URL(req.url).searchParams.get("token") !== expectedToken) {
-    return new Response("Unauthorized", { status: 401 });
-  }
+  const token = Deno.env.get("AT_SMS_CALLBACK_TOKEN");
+  if (!token) return new Response("SMS callback is not configured", { status: 503 });
+  if (new URL(req.url).searchParams.get("token") !== token) return new Response("Unauthorized", { status: 401 });
 
   try {
-    const incoming = await parseIncoming(req);
+    const contentType = req.headers.get("content-type") || "";
+    const incoming = contentType.includes("application/json")
+      ? await req.json()
+      : Object.fromEntries(new URLSearchParams(await req.text()).entries());
     const sender = typeof incoming.from === "string" ? incoming.from.trim() : "";
-    const rawText = typeof incoming.text === "string" ? incoming.text.trim() : "";
-    if (!/^\+?[\d\s()-]{7,20}$/.test(sender) || !rawText || rawText.length > 1000) {
-      return new Response("OK", { status: 200 });
+    let text = typeof incoming.text === "string" ? incoming.text.trim() : "";
+    const keyword = Deno.env.get("AT_SMS_KEYWORD")?.trim();
+    if (keyword) {
+      const originalText = text;
+      text = text.replace(new RegExp(`^${keyword.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b[,:;]?\\s*`, "i"), "").trim();
+      if (!text && originalText.toLowerCase() === keyword.toLowerCase()) text = "HELP";
     }
+    if (!/^\+?[\d\s()-]{7,20}$/.test(sender) || !text || text.length > 1000) return new Response("OK", { status: 200 });
 
-    const atApiKey = Deno.env.get("AT_API_KEY");
-    const atUsername = Deno.env.get("AT_USERNAME") || "sandbox";
-    if (!atApiKey) return new Response("SMS is not configured", { status: 503 });
-
-    const command = rawText.split(/\s+/)[0].toUpperCase();
-    let message = HELP;
-    const normalizedSender = normalizePhone(sender);
-
-    if (command === "STATUS" || command === "PAY") {
-      const supabaseUrl = Deno.env.get("SUPABASE_URL");
-      const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-      if (!supabaseUrl || !serviceRoleKey) throw new Error("Booking lookup is not configured");
-      const supabase = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false } });
-      const phoneDigits = normalizedSender.slice(1);
-      const phoneVariants = [normalizedSender, phoneDigits, `00${phoneDigits}`];
-      if (phoneDigits.startsWith("255") && phoneDigits.length === 12) {
-        phoneVariants.push(`0${phoneDigits.slice(3)}`, phoneDigits.slice(3));
-      }
-      const { data, error } = await supabase.from("bookings")
-        .select("id,service_type,status,total_amount,payment_checkout_url,created_at,customer_phone")
-        .in("customer_phone", phoneVariants)
-        .order("created_at", { ascending: false })
-        .limit(20);
-      if (error) throw error;
-      const bookings = (data || []).filter((booking) => normalizePhone(String(booking.customer_phone)) === normalizedSender);
-
-      if (command === "STATUS") {
-        message = bookings.length
-          ? `SafariStay bookings: ${bookings.slice(0, 3).map((booking) => `${booking.id.slice(0, 8)} ${String(booking.status).toUpperCase()} TSh ${booking.total_amount}`).join("; ")}. Reply PAY for the latest pending payment link.`
-          : "SafariStay: No bookings found for this number. Reply HELP for SMS commands.";
-      } else {
-        const pending = bookings.find((booking) => booking.status === "pending" && booking.payment_checkout_url);
-        message = pending
-          ? `SafariStay payment for booking ${pending.id.slice(0, 8)} (TSh ${pending.total_amount}): ${pending.payment_checkout_url}`
-          : "SafariStay: No unpaid booking with a payment link was found for this number. Reply STATUS to check recent bookings.";
-      }
-    } else if (command === "HELP" || command === "MENU" || command === "HI" || command === "START") {
-      message = HELP;
-    } else {
-      message = "SafariStay: I did not recognize that command. Reply HELP for options, STATUS for bookings, or PAY for your payment link.";
+    const supabase = createAdminClient();
+    const fallbackBytes = new TextEncoder().encode(`${sender}\n${incoming.date || ""}\n${text}`);
+    const fallbackDigest = await crypto.subtle.digest("SHA-256", fallbackBytes);
+    const fallbackId = [...new Uint8Array(fallbackDigest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+    const eventId = String(incoming.id || fallbackId).slice(0, 200);
+    const { error: insertError } = await supabase.from("booking_assistant_events").insert({ provider: "africas_talking", delivery_id: eventId, customer_phone: sender, event_type: "sms.inbound", status: "processing" });
+    if (insertError?.code === "23505") {
+      const { data: prior } = await supabase.from("booking_assistant_events").select("status").eq("provider", "africas_talking").eq("delivery_id", eventId).maybeSingle();
+      if (prior?.status !== "failed") return new Response("OK", { status: 200 });
+      const { data: claimed } = await supabase.from("booking_assistant_events").update({ status: "processing", error_code: null }).eq("provider", "africas_talking").eq("delivery_id", eventId).eq("status", "failed").select("id").maybeSingle();
+      if (!claimed) return new Response("OK", { status: 200 });
     }
+    if (insertError && insertError.code !== "23505") throw insertError;
 
-    const endpoint = atUsername === "sandbox"
-      ? "https://api.sandbox.africastalking.com/version1/messaging"
-      : "https://api.africastalking.com/version1/messaging";
-    const from = Deno.env.get("AT_SHORTCODE");
-    const linkId = incoming.linkId || incoming.linkid;
-    const payload: Record<string, string> = { username: atUsername, to: sender, message };
-    if (from) payload.from = from;
-    if (linkId && String(linkId).length < 200) payload.linkId = String(linkId);
-
-    const response = await fetch(endpoint, {
-      method: "POST",
-      headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded", apiKey: atApiKey },
-      body: new URLSearchParams(payload),
-    });
-    const result = await response.json().catch(() => ({}));
-    const recipients = result?.SMSMessageData?.Recipients || [];
-    const accepted = response.ok && recipients.some((item: { statusCode?: number | string }) => [100, 101, 102].includes(Number(item.statusCode)));
-    if (!accepted) {
-      console.error("Inbound SMS reply was rejected", { status: response.status, message: result?.SMSMessageData?.Message });
-      // Return 200 so Africa's Talking does not redeliver the same inbound SMS and trigger duplicate replies.
-      return new Response("OK", { status: 200 });
+    const work = (async () => {
+    try {
+      await processGuestMessage("sms", sender, text, eventId, typeof incoming.linkId === "string" ? incoming.linkId : typeof incoming.linkid === "string" ? incoming.linkid : typeof incoming.LinkId === "string" ? incoming.LinkId : undefined);
+      await supabase.from("booking_assistant_events").update({ status: "processed", processed_at: new Date().toISOString() }).eq("provider", "africas_talking").eq("delivery_id", eventId);
+    } catch (error) {
+      await supabase.from("booking_assistant_events").update({ status: "failed", error_code: error instanceof Error ? error.message.slice(0, 100) : "handler_error" }).eq("provider", "africas_talking").eq("delivery_id", eventId);
+      console.error("SMS assistant event failed", { eventId });
+      // Return 200 to avoid Africa's Talking retrying an event after its reply was already accepted.
     }
-
-    console.log("Inbound SMS reply queued", { sender: normalizedSender, command, inboundId: incoming.id || null });
+    })();
+    const edge = (globalThis as typeof globalThis & { EdgeRuntime?: { waitUntil?: (promise: Promise<unknown>) => void } }).EdgeRuntime;
+    if (edge?.waitUntil) edge.waitUntil(work);
+    else await work;
     return new Response("OK", { status: 200 });
   } catch (error) {
-    console.error("Incoming SMS handler failed", error);
-    return new Response("Unable to process SMS", { status: 500 });
+    console.error("SMS webhook failed", { message: error instanceof Error ? error.message.slice(0, 100) : "handler_error" });
+    return new Response("Unable to process message", { status: 500 });
   }
 });

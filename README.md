@@ -111,6 +111,9 @@ supabase/
 ├── functions/      # Edge functions
 │   ├── create-payment-session/   # Snippe payment integration
 │   ├── ussd-handler/             # USSD booking flow
+│   ├── ghala-webhook/            # Signed WhatsApp event subscription
+│   ├── sms-inbound/              # Africa's Talking inbound SMS callback
+│   ├── _shared/assistant.ts      # Shared AI tools and booking workflow
 │   ├── send-booking-notification/
 │   └── post-booking-call/
 └── migrations/     # Database schema
@@ -128,12 +131,39 @@ VITE_USSD_ENABLED=false
 VITE_USSD_CODE=
 ```
 
-For the Edge Functions, set these in your Supabase project secrets:
+For the Edge Functions, set these in Supabase project secrets (never in browser variables):
 - `SNIPPE_API_KEY` — payment provider key
 - `SNIPPE_WEBHOOK_SECRET` — Snippe webhook signing key from the Snippe dashboard
 - `AT_API_KEY` and `AT_USERNAME` — Africa's Talking SMS and voice API credentials
 - `AT_SHORTCODE` — optional SMS sender ID/shortcode
 - `AT_PHONE_NUMBER` — Africa's Talking voice number used as the outbound caller ID
 - `AT_USSD_TOKEN` — long random token used to protect the public USSD callback URL
+- `AT_SMS_CALLBACK_TOKEN` — strong random token for the Africa's Talking SMS callback URL
+- `AT_SMS_KEYWORD` — optional reserved shortcode keyword stripped from the start of incoming messages
+- `GHALA_ACCESS_TOKEN` — Ghala connected WhatsApp number access token
+- `GHALA_WEBHOOK_SECRET` — one-time secret shown when creating Ghala event subscription
+- `OPENAI_API_KEY` — OpenAI API key for bilingual message understanding and tool selection
+- `OPENAI_MODEL` — optional model override (defaults to `gpt-4.1-mini`)
+- `GHALA_BOOKING_UPDATE_TEMPLATE` — approved WhatsApp utility template used outside the 24-hour window
+- `GHALA_BOOKING_UPDATE_TEMPLATE_LANGUAGE` — exact approved locale, e.g. `en_US` or `sw`
+- `GHALA_BOOKING_UPDATE_TEMPLATE_COMPONENTS_JSON` — optional approved Meta template components as JSON
+- `BOOKING_ASSISTANT_HANDOFF_EMAIL` and `RESEND_API_KEY` — optional staff escalation email; handoffs are stored in Supabase regardless
 
-After configuring secrets, apply migrations and deploy `ussd-handler`, `send-booking-notification`, `create-payment-session`, `snippe-webhook`, `post-booking-call`, and `sms-inbound`. Set the Africa's Talking USSD callback to `https://<project-ref>.supabase.co/functions/v1/ussd-handler?token=<AT_USSD_TOKEN>`. Set a strong random `AT_SMS_CALLBACK_TOKEN` as a Supabase secret, then set the SMS Incoming Messages callback URL to `https://<project-ref>.supabase.co/functions/v1/sms-inbound?token=<AT_SMS_CALLBACK_TOKEN>`. The SMS handler accepts `HELP`, `STATUS`, and `PAY`; it matches the sender's phone number to booking records and replies from the configured sender/shortcode. The SMS endpoint will not process messages until the callback token is configured. Set the voice number's callback URL to `https://<project-ref>.supabase.co/functions/v1/post-booking-call`. Set `VITE_USSD_ENABLED=true` and `VITE_USSD_CODE` to the actual provisioned service code only after the provider confirms it is active. USSD request state is carried in Africa's Talking's cumulative `text` field. Voice calls require a live Africa's Talking username, API key, and issued voice phone number; the voice sandbox does not place calls. Two-way SMS requires an active shortcode/application configured to receive incoming messages in the target country; configure the callback URL under Africa's Talking SMS settings.
+Apply the new SQL migration and deploy the Edge Functions:
+
+```sh
+npx supabase@latest db push --project-ref wawsexujzlvmalrotksu
+npx supabase@latest functions deploy ussd-handler --project-ref wawsexujzlvmalrotksu
+npx supabase@latest functions deploy ghala-webhook --project-ref wawsexujzlvmalrotksu
+npx supabase@latest functions deploy sms-inbound --project-ref wawsexujzlvmalrotksu
+npx supabase@latest functions deploy snippe-webhook --project-ref wawsexujzlvmalrotksu
+npx supabase@latest functions deploy create-payment-session --project-ref wawsexujzlvmalrotksu
+npx supabase@latest functions deploy send-booking-notification --project-ref wawsexujzlvmalrotksu
+npx supabase@latest functions deploy post-booking-call --project-ref wawsexujzlvmalrotksu
+```
+
+Set Africa's Talking SMS Incoming Messages callback to `https://wawsexujzlvmalrotksu.supabase.co/functions/v1/sms-inbound?token=<AT_SMS_CALLBACK_TOKEN>`. Incoming SMS keeps the direct `HELP`, `STATUS`, and `PAY` commands and routes other text through the same AI booking tools as WhatsApp. The sender's normalized phone number is the owner key across both channels; when multiple bookings exist, commands require the booking reference.
+
+For WhatsApp, enable API access for the connected Ghala number. In Ghala Dashboard → Developer → Events, add `https://wawsexujzlvmalrotksu.supabase.co/functions/v1/ghala-webhook`, subscribe to `message.received` and `message.status`, and save the secret as `GHALA_WEBHOOK_SECRET` immediately (Ghala only displays it once). Turn off Ghala's dashboard AI Auto-Reply/agent for this number so this assistant is its only automated responder. Event subscriptions are additive and keep the Ghala inbox working; do not configure a WhatsApp callback override. Text replies require an open 24-hour WhatsApp window; create and approve a utility booking update template in both needed languages and configure its exact name, locale, and components for proactive confirmations outside that window.
+
+The assistant supports stays, rides, and event venues based on approved live listings. Relative weekday dates are resolved in `Africa/Dar_es_Salaam` and confirmed before searching. Availability and current rates are rechecked inside a database-locked booking RPC when the guest confirms the quote. Snippe creates checkout sessions; only a signed `payment.completed` webhook with the booking reference, exact TZS amount, and currency can confirm a booking. Failed or expired payment events leave it unpaid. Unsupported cancellations, changes, and refunds are saved as staff handoffs; set the optional email variables for notification. Set `VITE_USSD_ENABLED=true` and `VITE_USSD_CODE` only after the service code is provisioned. Existing USSD and voice callbacks remain separate. In Tanzania, Africa's Talking advertises shortcode/SMS service, but production two-way SMS needs an activated keyword/shortcode and live callback configuration; sandbox SMS does not prove carrier delivery. Select an inbound service that forwards the full message text (not a subscription keyword-only product), configure `AT_SMS_KEYWORD` only when AT prepends a reserved keyword, and verify live routing with AT. Shared shortcode onboarding, cost, and setup depend on the approved AT product and carrier; see the current [Tanzania shortcode guidance](https://help.africastalking.com/en/articles/4161210-shortcode-tanzania-2-way-sms).

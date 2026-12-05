@@ -10,6 +10,7 @@ import {
   MapPin, DollarSign, Home, ArrowRight, Loader2
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { supabase } from "@/integrations/supabase/client";
 
 const BookingConfirmationPage = () => {
   const [searchParams] = useSearchParams();
@@ -40,6 +41,30 @@ const BookingConfirmationPage = () => {
       window.open(checkoutUrl, '_blank');
     }
   }, [checkoutUrl, paymentStatus]);
+
+  useEffect(() => {
+    if (!bookingId || !["pending", "pending_payment"].includes(paymentStatus)) return;
+    let active = true;
+    let attempts = 0;
+    const refreshStatus = async () => {
+      attempts += 1;
+      const { data } = await supabase.from("bookings").select("status").eq("id", bookingId).maybeSingle();
+      if (!active || !data) return;
+      if (data.status === "confirmed" || data.status === "cancelled") setPaymentStatus(data.status);
+    };
+    void refreshStatus();
+    const interval = window.setInterval(() => {
+      if (attempts >= 30) {
+        window.clearInterval(interval);
+        return;
+      }
+      void refreshStatus();
+    }, 4000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, [bookingId, paymentStatus]);
 
   const statusConfig = {
     pending: { icon: Clock, color: "text-warning", bg: "bg-warning/10", label: "Booking Pending", desc: "Your booking has been submitted and is awaiting confirmation." },

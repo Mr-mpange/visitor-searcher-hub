@@ -32,6 +32,10 @@ serve(async (req) => {
     }
 
     const userId = claimsData.claims.sub;
+    const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
+    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+    if (!serviceRoleKey) throw new Error('Payment service is not configured');
+    const admin = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false } });
 
     const SNIPPE_API_KEY = Deno.env.get('SNIPPE_API_KEY');
     if (!SNIPPE_API_KEY) {
@@ -39,27 +43,40 @@ serve(async (req) => {
     }
 
     const body = await req.json();
-    const { 
-      bookingId, serviceName, serviceType, totalAmount, currency = 'TZS',
-      customerName, customerPhone, customerEmail,
-      // booking details for confirmation page
-      checkIn, checkOut, startDate, endDate, eventDate, guests, expectedGuests,
-      providerName
-    } = body;
+    const { bookingId, totalAmount, currency = 'TZS', customerName, customerEmail } = body;
 
-    if (!Number.isFinite(Number(totalAmount)) || Number(totalAmount) < 500 || !serviceName) {
+    if (!bookingId || currency !== 'TZS' || !Number.isFinite(Number(totalAmount)) || Number(totalAmount) < 500) {
       return new Response(JSON.stringify({ error: 'Missing required fields' }), { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
     }
 
-    const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
+    const { data: booking, error: bookingError } = await admin.from('bookings')
+      .select('id,user_id,service_type,service_id,total_amount,status,customer_phone,payment_checkout_url,payment_reference')
+      .eq('id', bookingId).maybeSingle();
+    if (bookingError) throw bookingError;
+    if (!booking || booking.user_id !== userId) {
+      return new Response(JSON.stringify({ error: 'Booking not found' }), { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    }
+    if (booking.status !== 'pending' || Math.round(Number(booking.total_amount)) !== Math.round(Number(totalAmount))) {
+      return new Response(JSON.stringify({ error: 'Booking status or amount changed; refresh the booking details' }), { status: 409, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    }
+    if (booking.payment_checkout_url && booking.payment_reference) {
+      return new Response(JSON.stringify({ success: true, checkout_url: booking.payment_checkout_url, payment_link_url: booking.payment_checkout_url, reference: booking.payment_reference }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    }
+    const listingTable = booking.service_type === 'accommodation' ? 'accommodations' : booking.service_type === 'ride' ? 'rides' : 'event_halls';
+    const { data: listing, error: listingError } = await admin.from(listingTable).select('title').eq('id', booking.service_id).maybeSingle();
+    if (listingError) throw listingError;
+    if (!listing?.title) return new Response(JSON.stringify({ error: 'Booking service no longer exists' }), { status: 409, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    const verifiedServiceName = String(listing.title);
+    const verifiedPhone = String(booking.customer_phone || '');
+
     const webhookUrl = `${supabaseUrl}/functions/v1/snippe-webhook`;
 
     // Build metadata to pass booking context through payment
     const metadata: Record<string, string> = {
       booking_id: bookingId || '',
       user_id: userId,
-      service_type: serviceType || '',
-      service_name: serviceName,
+      service_type: booking.service_type,
+      service_name: verifiedServiceName,
     };
 
     // Create Snippe payment session
@@ -68,24 +85,24 @@ serve(async (req) => {
       headers: {
         'Authorization': `Bearer ${SNIPPE_API_KEY}`,
         'Content-Type': 'application/json',
-        'Idempotency-Key': bookingId || crypto.randomUUID(),
+        'Idempotency-Key': `ss-${String(bookingId).replaceAll('-', '').slice(0, 27)}`,
       },
       body: JSON.stringify({
         amount: Math.round(totalAmount),
-        currency,
+        currency: 'TZS',
         allowed_methods: ['mobile_money'],
         customer: {
           ...(customerName ? { name: customerName } : {}),
-          ...(customerPhone ? { phone: customerPhone } : {}),
+          ...(verifiedPhone ? { phone: verifiedPhone } : {}),
           ...(customerEmail ? { email: customerEmail } : {}),
         },
         ...(body.redirectUrl ? { redirect_url: body.redirectUrl } : {}),
         webhook_url: webhookUrl,
-        description: `Booking: ${serviceName}`,
+        description: `Booking: ${verifiedServiceName}`,
         metadata,
         expires_in: 3600,
         line_items: [{
-          name: serviceName,
+          name: verifiedServiceName,
           quantity: 1,
           unit_price: Math.round(totalAmount),
         }],
@@ -102,21 +119,28 @@ serve(async (req) => {
     const sessionData = await sessionResponse.json();
 
     if (!sessionResponse.ok) {
-      console.error('Snippe session creation failed:', sessionData);
-      return new Response(JSON.stringify({ error: 'Payment session creation failed', details: sessionData }), { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+      console.error('Snippe session creation failed', { status: sessionResponse.status });
+      return new Response(JSON.stringify({ error: 'Payment session creation failed' }), { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
     }
 
-    console.log('Snippe session created:', sessionData.data?.reference);
+    const checkoutUrl = sessionData.data?.payment_link_url || sessionData.data?.checkout_url;
+    const paymentReference = sessionData.data?.reference;
+    if (typeof checkoutUrl !== 'string' || typeof paymentReference !== 'string') {
+      return new Response(JSON.stringify({ error: 'Payment provider returned an incomplete checkout session' }), { status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    }
+    const { error: saveError } = await admin.from('bookings').update({ payment_checkout_url: checkoutUrl, payment_reference: paymentReference })
+      .eq('id', booking.id).eq('user_id', userId).eq('status', 'pending');
+    if (saveError) throw saveError;
 
     return new Response(JSON.stringify({
       success: true,
-      checkout_url: sessionData.data?.checkout_url,
-      reference: sessionData.data?.reference,
-      payment_link_url: sessionData.data?.payment_link_url,
+      checkout_url: checkoutUrl,
+      reference: paymentReference,
+      payment_link_url: checkoutUrl,
     }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
 
-  } catch (error) {
-    console.error('Error creating payment session:', error);
-    return new Response(JSON.stringify({ error: error.message }), { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+  } catch {
+    console.error('Error creating payment session');
+    return new Response(JSON.stringify({ error: 'Payment session creation failed' }), { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
   }
 });

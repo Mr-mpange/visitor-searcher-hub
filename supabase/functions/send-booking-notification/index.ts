@@ -201,14 +201,14 @@ serve(async (req) => {
           });
 
           const result = await response.json();
-          console.log(`SMS sent to ${recipient.phone}:`, result);
+          console.log('SMS provider response received');
           const recipients = result?.SMSMessageData?.Recipients || [];
           const accepted = response.ok && recipients.some((entry: { statusCode?: number | string }) => [100, 101, 102].includes(Number(entry.statusCode)));
           if (accepted) {
             results.sms.sent = true;
             results.sms.message = 'SMS accepted for delivery by Africa\'s Talking';
           } else {
-            console.error(`SMS was not accepted for ${recipient.phone}:`, result);
+            console.error('SMS was not accepted by Africa\'s Talking');
             results.sms.message = result?.SMSMessageData?.Message || 'SMS was rejected by Africa\'s Talking';
           }
         } catch (smsError) {
