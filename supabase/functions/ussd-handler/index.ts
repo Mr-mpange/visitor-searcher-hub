@@ -198,6 +198,10 @@ serve(async (req) => {
         ussd_session_id: sessionId,
       };
       const { error: bookingError } = await supabase.from("bookings").insert(booking);
+      if (bookingError?.code === "P0001") {
+        console.warn("USSD booking quote became unavailable before confirmation", { sessionId, serviceId: listing.id });
+        return reply("END Sorry, this stay or date is no longer available. Please dial again and choose another available option or date.");
+      }
       if (bookingError) throw bookingError;
     }
 
