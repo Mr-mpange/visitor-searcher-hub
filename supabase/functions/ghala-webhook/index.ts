@@ -2,6 +2,10 @@ import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createAdminClient, processGuestMessage } from "../_shared/assistant.ts";
 import { extractGhalaInbound, verifyGhalaSignature } from "../_shared/logic.ts";
 
+function asObject(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
 async function processEvent(supabase: ReturnType<typeof createAdminClient>, event: string, payload: Record<string, unknown>, deliveryId: string) {
   if (event === "message.received") {
     const incoming = extractGhalaInbound(payload);

@@ -332,8 +332,27 @@ export async function generateAssistantReply(supabase: ReturnType<typeof createA
     ...history.map((item) => ({ role: item.role === "assistant" ? "model" : "user", parts: [{ text: String(item.content || "") }] })),
     { role: "user", parts: [{ text: userText }] },
   ];
+  async function requestGemini(url: string, init: RequestInit): Promise<Response> {
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      let response: Response | undefined;
+      try {
+        response = await fetch(url, init);
+      } catch (error) {
+        lastError = error;
+      }
+      if (response && (!([408, 429, 500, 502, 503, 504].includes(response.status)) || attempt === 3)) return response;
+      if (attempt === 3) break;
+      const retryAfterSeconds = response ? Number(response.headers.get("retry-after")) : 0;
+      const backoffMs = Math.min(8000, 1000 * (2 ** attempt));
+      const delayMs = Math.max(backoffMs, Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0 ? Math.min(8000, retryAfterSeconds * 1000) : 0);
+      await new Promise((resolve) => setTimeout(resolve, delayMs + Math.floor(Math.random() * 300)));
+    }
+    if (lastError instanceof Error) throw lastError;
+    throw new Error("Gemini request failed after transient retries");
+  }
   for (let round = 0; round < 5; round++) {
-    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent`, {
+    const response = await requestGemini(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent`, {
       method: "POST",
       headers: { "x-goog-api-key": geminiKey!, "Content-Type": "application/json" },
       body: JSON.stringify({
