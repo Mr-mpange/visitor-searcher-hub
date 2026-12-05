@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { normalizePhone } from "../_shared/logic.ts";
 
 type ServiceKind = "accommodation" | "ride" | "event_hall";
 type Listing = {
@@ -176,19 +177,32 @@ serve(async (req) => {
     // their own matching pending hold so the second session can continue to
     // payment instead of colliding with the availability guard.
     if (!existingBooking) {
-      let pendingQuery = supabase.from("bookings")
-        .select("id,status,payment_checkout_url")
-        .eq("customer_phone", phoneNumber)
+      const pending = await supabase.from("bookings")
+        .select("id,status,payment_checkout_url,customer_phone,check_in,check_out,start_date,end_date,created_at")
         .eq("service_id", listing.id)
-        .eq("service_type", kind)
         .eq("status", "pending")
-        .gt("created_at", new Date(Date.now() - 60 * 60 * 1000).toISOString());
-      pendingQuery = kind === "accommodation"
-        ? pendingQuery.eq("check_in", date).eq("check_out", endDate)
-        : pendingQuery.eq("start_date", date).eq("end_date", endDate);
-      const pending = await pendingQuery.order("created_at", { ascending: false }).limit(1).maybeSingle();
+        .gt("created_at", new Date(Date.now() - 60 * 60 * 1000).toISOString())
+        .order("created_at", { ascending: false })
+        .limit(50);
       if (pending.error) throw pending.error;
-      existingBooking = pending.data;
+      const ownHolds = (pending.data || []).filter((booking) => normalizePhone(booking.customer_phone || "") === normalizePhone(phoneNumber));
+      const ownsExactDates = (booking: typeof ownHolds[number]) => kind === "accommodation"
+        ? booking.check_in === date && booking.check_out === endDate
+        : booking.start_date === date && booking.end_date === endDate;
+      existingBooking = ownHolds.find(ownsExactDates) || null;
+
+      // Release only this guest's stale/changed quote when it overlaps the
+      // newly selected period. Never cancel a pending hold owned by another guest.
+      if (!existingBooking) {
+        const overlaps = (booking: typeof ownHolds[number]) => kind === "accommodation"
+          ? Boolean(booking.check_in && booking.check_out && booking.check_in < endDate && booking.check_out > date)
+          : Boolean(booking.start_date && booking.end_date && booking.start_date <= endDate && booking.end_date >= date);
+        const replaceableIds = ownHolds.filter((booking) => overlaps(booking) && !booking.payment_checkout_url).map((booking) => booking.id);
+        if (replaceableIds.length) {
+          const { error: releaseError } = await supabase.from("bookings").update({ status: "cancelled" }).in("id", replaceableIds).eq("status", "pending");
+          if (releaseError) throw releaseError;
+        }
+      }
     }
     if (existingBooking?.status === "confirmed") return reply(`END Payment received. Your booking is confirmed. Ref ${existingBooking.id.slice(0, 8)}.`);
     if (existingBooking?.status === "cancelled") return reply("END This booking request was cancelled. Please start again.");
