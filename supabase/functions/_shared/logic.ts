@@ -6,6 +6,35 @@ export function normalizePhone(value: string): string {
   return `+${digits}`;
 }
 
+export function extractGhalaInbound(payload: unknown): { phone: string; text: string; id: string } | null {
+  const object = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+  const envelope = object(object(payload).payload);
+  const root = object(payload);
+  const data = object(root.data || envelope.data);
+  const message = object(data.message || root.message || envelope.message || data);
+  const contact = object(data.contact || message.from || message.sender || data.from || root.from);
+  const phone = typeof message.from === "string" ? message.from
+    : typeof message.phone === "string" ? message.phone
+    : typeof contact.phone_number === "string" ? contact.phone_number
+    : typeof contact.phone === "string" ? contact.phone
+    : typeof contact.wa_id === "string" ? contact.wa_id
+    : typeof data.from === "string" ? data.from
+    : typeof root.from === "string" ? root.from : "";
+  const content = object(message.text);
+  const interactive = object(message.interactive || message.button_reply || message.list_reply);
+  const messageType = String(message.type || message.message_type || "").toLowerCase();
+  const text = typeof message.text === "string" ? message.text
+    : typeof content.body === "string" ? content.body
+    : typeof message.body === "string" ? message.body
+    : typeof message.content === "string" ? message.content
+    : typeof interactive.title === "string" ? interactive.title
+    : typeof interactive.id === "string" ? interactive.id
+    : messageType === "image" ? "I sent a payment screenshot; please check my booking payment status." : "";
+  const rawId = message.id || data.message_id || root.message_id || envelope.message_id || root.id;
+  if (!phone || !text.trim() || !rawId) return null;
+  return { phone: normalizePhone(phone), text: text.trim(), id: String(rawId) };
+}
+
 export type AssistantProvider = "openai" | "gemini" | "none";
 
 export function selectAssistantProvider(openAiConfigured: boolean, geminiConfigured: boolean): AssistantProvider {

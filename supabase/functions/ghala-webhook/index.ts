@@ -1,29 +1,10 @@
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
-import { createAdminClient, normalizePhone, processGuestMessage } from "../_shared/assistant.ts";
-import { verifyGhalaSignature } from "../_shared/logic.ts";
-
-function asObject(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
-}
-
-function extractMessage(eventPayload: Record<string, unknown>): { phone: string; text: string; id: string } | null {
-  const envelope = asObject(eventPayload.payload);
-  const data = asObject(eventPayload.data || envelope.data);
-  const message = asObject(data.message || eventPayload.message || envelope.message || data);
-  const contact = asObject(message.from || message.sender || data.from || eventPayload.from);
-  const phoneRaw = typeof message.from === "string" ? message.from : typeof message.phone === "string" ? message.phone : typeof contact.phone === "string" ? contact.phone : typeof contact.wa_id === "string" ? contact.wa_id : typeof data.from === "string" ? data.from : typeof eventPayload.from === "string" ? eventPayload.from : "";
-  const content = asObject(message.text);
-  const interactive = asObject(message.interactive || message.button_reply || message.list_reply);
-  const messageType = String(message.type || message.message_type || "").toLowerCase();
-  const text = typeof message.text === "string" ? message.text : typeof content.body === "string" ? content.body : typeof message.body === "string" ? message.body : typeof message.content === "string" ? message.content : typeof interactive.title === "string" ? interactive.title : typeof interactive.id === "string" ? interactive.id : messageType === "image" ? "I sent a payment screenshot; please check my booking payment status." : "";
-  const rawId = message.id || data.message_id || eventPayload.message_id || envelope.message_id || eventPayload.id;
-  if (!phoneRaw || !text || !rawId) return null;
-  return { phone: normalizePhone(phoneRaw), text: text.trim(), id: String(rawId) };
-}
+import { createAdminClient, processGuestMessage } from "../_shared/assistant.ts";
+import { extractGhalaInbound, verifyGhalaSignature } from "../_shared/logic.ts";
 
 async function processEvent(supabase: ReturnType<typeof createAdminClient>, event: string, payload: Record<string, unknown>, deliveryId: string) {
   if (event === "message.received") {
-    const incoming = extractMessage(payload);
+    const incoming = extractGhalaInbound(payload);
     if (!incoming || incoming.text.length > 4000) {
       await supabase.from("booking_assistant_events").update({ status: "ignored", processed_at: new Date().toISOString() }).eq("provider", "ghala").eq("delivery_id", deliveryId);
       return;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canFallbackToGemini, constantTimeHexEqual, explicitlyConfirmed, includesCalendarDate, isPaymentClaim, normalizePhone, selectAssistantProvider, validISODate, verifyGhalaSignature } from "../../supabase/functions/_shared/logic";
+import { canFallbackToGemini, constantTimeHexEqual, explicitlyConfirmed, extractGhalaInbound, includesCalendarDate, isPaymentClaim, normalizePhone, selectAssistantProvider, validISODate, verifyGhalaSignature } from "../../supabase/functions/_shared/logic";
 
 describe("booking assistant input validation", () => {
   it("normalizes Tanzanian numbers consistently across SMS and WhatsApp", () => {
@@ -47,6 +47,16 @@ describe("booking assistant input validation", () => {
     expect(constantTimeHexEqual("aabbcc", "aabbcd")).toBe(false);
     expect(constantTimeHexEqual("aabbcc", "aabbc")).toBe(false);
     expect(constantTimeHexEqual("aabbcc", "not-hex")).toBe(false);
+  });
+
+  it("extracts inbound Ghala messages from the documented event envelope", () => {
+    expect(extractGhalaInbound({
+      event: "message.received",
+      data: {
+        message: { id: "message-id", direction: "INBOUND", type: "text", text: "hi" },
+        contact: { phone_number: "255683859574", name: "Guest" },
+      },
+    })).toEqual({ phone: "+255683859574", text: "hi", id: "message-id" });
   });
 
   it("verifies timestamped Ghala HMACs against the exact raw body", async () => {
