@@ -89,6 +89,8 @@ export type Database = {
         Row: {
           check_in: string | null
           check_out: string | null
+          booking_source: string
+          customer_phone: string | null
           created_at: string
           end_date: string | null
           guests: number | null
@@ -101,11 +103,14 @@ export type Database = {
           status: Database["public"]["Enums"]["booking_status"] | null
           total_amount: number
           updated_at: string
-          user_id: string
+          user_id: string | null
+          ussd_session_id: string | null
         }
         Insert: {
           check_in?: string | null
           check_out?: string | null
+          booking_source?: string
+          customer_phone?: string | null
           created_at?: string
           end_date?: string | null
           guests?: number | null
@@ -118,11 +123,14 @@ export type Database = {
           status?: Database["public"]["Enums"]["booking_status"] | null
           total_amount: number
           updated_at?: string
-          user_id: string
+          user_id?: string | null
+          ussd_session_id?: string | null
         }
         Update: {
           check_in?: string | null
           check_out?: string | null
+          booking_source?: string
+          customer_phone?: string | null
           created_at?: string
           end_date?: string | null
           guests?: number | null
@@ -135,7 +143,8 @@ export type Database = {
           status?: Database["public"]["Enums"]["booking_status"] | null
           total_amount?: number
           updated_at?: string
-          user_id?: string
+          user_id?: string | null
+          ussd_session_id?: string | null
         }
         Relationships: [
           {

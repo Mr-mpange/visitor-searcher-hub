@@ -24,10 +24,10 @@ import type { DateRange } from "react-day-picker";
 import { ReviewsSection } from "@/components/reviews/ReviewsSection";
 
 // Static images for mock data
-import safariTentImg from "@/assets/accommodation-safari-tent.jpg";
-import beachResortImg from "@/assets/accommodation-beach-resort.jpg";
-import cityApartmentImg from "@/assets/accommodation-city-apartment.jpg";
-import accommodationImg from "@/assets/accommodation-1.jpg";
+import safariTentImg from "@/assets/accommodation-safari-tent-realistic.jpg";
+import beachResortImg from "@/assets/accommodation-beach-resort-realistic.jpg";
+import cityApartmentImg from "@/assets/accommodation-city-apartment-realistic.jpg";
+import accommodationImg from "@/assets/accommodation-city-apartment-realistic.jpg";
 
 // Mock data - In production, this would come from database
 const mockAccommodations: Record<string, any> = {
@@ -288,6 +288,8 @@ const AccommodationDetailPage = () => {
           check_out: format(dateRange.to, 'yyyy-MM-dd'),
           guests,
           total_amount: totalAmount,
+          customer_phone: phone,
+          booking_source: 'web',
           notes,
           status: 'pending'
         }).select('id').single();
@@ -309,6 +311,8 @@ const AccommodationDetailPage = () => {
           checkOut: checkOutStr,
           guests,
           totalAmount,
+          bookingStatus: 'pending',
+          bookingId,
           language,
         }
       }).catch(err => console.log('SMS notification skipped:', err));

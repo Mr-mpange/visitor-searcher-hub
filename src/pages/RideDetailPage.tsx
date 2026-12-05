@@ -23,9 +23,9 @@ import type { DateRange } from "react-day-picker";
 import { ReviewsSection } from "@/components/reviews/ReviewsSection";
 
 // Static images for mock data
-import safariVehicleImg from "@/assets/rides-safari-vehicle.jpg";
-import airportTransferImg from "@/assets/rides-airport-transfer.jpg";
-import tourVanImg from "@/assets/rides-tour-van.jpg";
+import safariVehicleImg from "@/assets/rides-safari-vehicle-realistic.jpg";
+import airportTransferImg from "@/assets/rides-airport-transfer-realistic.jpg";
+import tourVanImg from "@/assets/rides-tour-van-realistic.jpg";
 
 // Mock data
 const mockRides: Record<string, any> = {
@@ -249,6 +249,8 @@ const RideDetailPage = () => {
           start_date: format(dateRange.from, 'yyyy-MM-dd'),
           end_date: format(dateRange.to, 'yyyy-MM-dd'),
           total_amount: totalAmount,
+          customer_phone: phone,
+          booking_source: 'web',
           notes: `Pickup: ${pickupLocation}, Dropoff: ${dropoffLocation}. ${notes}`,
           status: 'pending'
         }).select('id').single();
@@ -268,6 +270,8 @@ const RideDetailPage = () => {
           pickupLocation,
           dropoffLocation,
           totalAmount,
+          bookingStatus: 'pending',
+          bookingId,
           language,
         }
       }).catch(err => console.log('SMS notification skipped:', err));

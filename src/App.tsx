@@ -30,6 +30,7 @@ import FavoritesPage from "./pages/FavoritesPage";
 import BookingConfirmationPage from "./pages/BookingConfirmationPage";
 import MyBookingsPage from "./pages/MyBookingsPage";
 import NotFound from "./pages/NotFound";
+import UssdBookingPage from "./pages/UssdBookingPage";
 
 const queryClient = new QueryClient();
 
@@ -39,10 +40,11 @@ const App = () => (
     <TooltipProvider>
       <Toaster />
       <Sonner />
-      <BrowserRouter basename="/visitor-searcher-hub">
+      <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/$/, "")}>
         <Routes>
           <Route path="/" element={<Index />} />
           <Route path="/how-it-works" element={<HowItWorksPage />} />
+          <Route path="/ussd" element={<UssdBookingPage />} />
           <Route path="/accommodation" element={<AccommodationPage />} />
           <Route path="/accommodation/:id" element={<AccommodationDetailPage />} />
           <Route path="/rides" element={<RidesPage />} />

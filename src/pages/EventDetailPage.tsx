@@ -251,6 +251,8 @@ const EventDetailPage = () => {
           end_date: format(selectedDate, 'yyyy-MM-dd'),
           guests: expectedGuests,
           total_amount: totalAmount,
+          customer_phone: phone,
+          booking_source: 'web',
           notes: `Event Type: ${eventType}. Duration: ${bookingType === "hourly" ? `${hours} hours` : 'Full Day'}. ${notes}`,
           status: 'pending'
         }).select('id').single();
@@ -270,6 +272,8 @@ const EventDetailPage = () => {
           expectedGuests,
           hours: bookingType === "hourly" ? hours : 'Full Day',
           totalAmount,
+          bookingStatus: 'pending',
+          bookingId,
           language,
         }
       }).catch(err => console.log('SMS notification skipped:', err));

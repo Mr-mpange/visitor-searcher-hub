@@ -30,7 +30,6 @@ const translations: Record<LanguageCode, Record<string, string>> = {
     favorites: "Favorites",
     my_bookings: "My Bookings",
     // Hero
-    hero_badge: "Trusted by 50,000+ travelers",
     hero_title_1: "Discover Africa's",
     hero_title_2: "Hidden Gems",
     hero_subtitle: "Book accommodations, rides, and event halls seamlessly. Experience hassle-free travel across the continent via web or USSD.",
@@ -107,7 +106,7 @@ const translations: Record<LanguageCode, Record<string, string>> = {
     step_enjoy: "Enjoy Your Stay",
     step_enjoy_desc: "Receive instant confirmation via SMS & voice call, then enjoy world-class hospitality.",
     step_ussd: "USSD Booking",
-    step_ussd_desc: "No internet? Dial *384*123# from any phone to book — works on every network.",
+    step_ussd_desc: "Browse and send a booking request from a phone menu without mobile internet.",
   },
   sw: {
     home: "Nyumbani",
@@ -121,7 +120,6 @@ const translations: Record<LanguageCode, Record<string, string>> = {
     my_profile: "Wasifu Wangu",
     favorites: "Vipendwa",
     my_bookings: "Uhifadhi Wangu",
-    hero_badge: "Kuaminiwa na wasafiri 50,000+",
     hero_title_1: "Gundua Afrika",
     hero_title_2: "Vito Vilivyofichwa",
     hero_subtitle: "Hifadhi malazi, usafiri, na kumbi za hafla kwa urahisi. Furahia usafiri usio na shida barani Afrika kupitia wavuti au USSD.",
@@ -192,7 +190,7 @@ const translations: Record<LanguageCode, Record<string, string>> = {
     step_enjoy: "Furahia Kukaa Kwako",
     step_enjoy_desc: "Pokea uthibitisho wa papo hapo kupitia SMS na simu, kisha furahia ukarimu.",
     step_ussd: "Uhifadhi wa USSD",
-    step_ussd_desc: "Hakuna intaneti? Piga *384*123# kutoka simu yoyote kuhifadhi.",
+    step_ussd_desc: "Tuma ombi la nafasi kupitia menyu ya simu bila intaneti ya simu.",
   },
   fr: {
     home: "Accueil",
@@ -206,7 +204,6 @@ const translations: Record<LanguageCode, Record<string, string>> = {
     my_profile: "Mon Profil",
     favorites: "Favoris",
     my_bookings: "Mes Réservations",
-    hero_badge: "Approuvé par plus de 50 000 voyageurs",
     hero_title_1: "Découvrez l'Afrique",
     hero_title_2: "Trésors Cachés",
     hero_subtitle: "Réservez hébergements, trajets et salles d'événements en toute simplicité. Voyagez sans tracas via web ou USSD.",
@@ -277,7 +274,7 @@ const translations: Record<LanguageCode, Record<string, string>> = {
     step_enjoy: "Profitez de Votre Séjour",
     step_enjoy_desc: "Recevez une confirmation instantanée par SMS et appel vocal.",
     step_ussd: "Réservation USSD",
-    step_ussd_desc: "Pas d'internet ? Composez *384*123# depuis n'importe quel téléphone.",
+    step_ussd_desc: "Parcourez les offres et envoyez une demande depuis le menu du téléphone, sans Internet mobile.",
   },
   ar: {
     home: "الرئيسية",
@@ -291,7 +288,6 @@ const translations: Record<LanguageCode, Record<string, string>> = {
     my_profile: "ملفي الشخصي",
     favorites: "المفضلة",
     my_bookings: "حجوزاتي",
-    hero_badge: "موثوق من قبل أكثر من 50,000 مسافر",
     hero_title_1: "اكتشف أفريقيا",
     hero_title_2: "الجواهر المخفية",
     hero_subtitle: "احجز أماكن الإقامة والرحلات وقاعات المناسبات بسهولة. استمتع بسفر خالٍ من المتاعب عبر الويب أو USSD.",
@@ -362,7 +358,7 @@ const translations: Record<LanguageCode, Record<string, string>> = {
     step_enjoy: "استمتع بإقامتك",
     step_enjoy_desc: "احصل على تأكيد فوري عبر الرسائل والمكالمات الصوتية.",
     step_ussd: "حجز USSD",
-    step_ussd_desc: "لا يوجد إنترنت؟ اطلب *384*123# من أي هاتف للحجز.",
+    step_ussd_desc: "تصفح الخيارات وأرسل طلب حجز من قائمة الهاتف دون إنترنت الهاتف المحمول.",
   },
   pt: {
     home: "Início",
@@ -376,7 +372,6 @@ const translations: Record<LanguageCode, Record<string, string>> = {
     my_profile: "Meu Perfil",
     favorites: "Favoritos",
     my_bookings: "Minhas Reservas",
-    hero_badge: "Confiável por mais de 50.000 viajantes",
     hero_title_1: "Descubra a África",
     hero_title_2: "Tesouros Escondidos",
     hero_subtitle: "Reserve alojamentos, viagens e salões de eventos sem complicações. Viaje sem stress via web ou USSD.",
@@ -447,7 +442,7 @@ const translations: Record<LanguageCode, Record<string, string>> = {
     step_enjoy: "Aproveite a Sua Estada",
     step_enjoy_desc: "Receba confirmação instantânea por SMS e chamada de voz.",
     step_ussd: "Reserva USSD",
-    step_ussd_desc: "Sem internet? Ligue *384*123# de qualquer telefone para reservar.",
+    step_ussd_desc: "Consulte opções e envie um pedido pelo menu do telefone sem internet móvel.",
   },
   so: {
     home: "Bogga Hore",
@@ -461,7 +456,6 @@ const translations: Record<LanguageCode, Record<string, string>> = {
     my_profile: "Xogtayda",
     favorites: "Kuwa aan jeclahay",
     my_bookings: "Dalabkayga",
-    hero_badge: "Lagu kalsoonaaday 50,000+ socdaaliye",
     hero_title_1: "Baro Afrika",
     hero_title_2: "Jawaaahirta Qarsoon",
     hero_subtitle: "Dalbo hoyga, raacidda, iyo qolalka xafladaha si fudud. Ku raaxayso safar aan dhibaato lahayn oo aad ku samayso web ama USSD.",
@@ -532,7 +526,7 @@ const translations: Record<LanguageCode, Record<string, string>> = {
     step_enjoy: "Ku Raaxayso Joojintaada",
     step_enjoy_desc: "Hel xaqiijinta degdegga ah ee SMS iyo wicitaanka codka.",
     step_ussd: "Dalashada USSD",
-    step_ussd_desc: "Intarnet ma jirto? Garaac *384*123# taleefan kasta oo ku dalbo.",
+    step_ussd_desc: "Ka baadh adeegyada oo codsi ku dir liiska taleefanka adigoon internet moobil u baahnayn.",
   },
 };
 

@@ -4,7 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { 
-  ShoppingCart, Calendar, User, DollarSign, 
+  ShoppingCart, Calendar, User, DollarSign, Phone,
   CheckCircle, XCircle, Clock, Filter
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
@@ -187,6 +187,12 @@ const OwnerBookingsPage = () => {
                               {new Date(booking.created_at).toLocaleDateString()}
                             </span>
                             <span className="capitalize">{booking.service_type.replace('_', ' ')}</span>
+                            {booking.customer_phone && (
+                              <a href={`tel:${booking.customer_phone}`} className="flex items-center gap-1 text-primary hover:underline">
+                                <Phone className="w-3.5 h-3.5" />
+                                {booking.customer_phone}
+                              </a>
+                            )}
                             <span className="flex items-center gap-1">
                               <User className="w-3.5 h-3.5" />
                               {booking.guests} guests

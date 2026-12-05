@@ -1,255 +1,229 @@
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+type ServiceKind = "accommodation" | "ride" | "event_hall";
+type Listing = {
+  id: string;
+  title: string;
+  city: string;
+  provider_id: string;
+  price_per_night?: number;
+  price_per_day?: number;
+  price_per_hour?: number;
+  provider?: { business_phone?: string | null; business_email?: string | null } | null;
 };
 
-interface USSDRequest {
-  sessionId: string;
-  serviceCode: string;
-  phoneNumber: string;
-  text: string;
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+};
+
+const serviceConfig: Record<ServiceKind, { table: string; label: string; rate: string; unit: string }> = {
+  accommodation: { table: "accommodations", label: "Accommodation", rate: "price_per_night", unit: "nights" },
+  ride: { table: "rides", label: "Ride", rate: "price_per_day", unit: "days" },
+  event_hall: { table: "event_halls", label: "Event venue", rate: "price_per_hour", unit: "hours" },
+};
+
+const reply = (text: string, status = 200) => new Response(text, {
+  status,
+  headers: { ...corsHeaders, "Content-Type": "text/plain; charset=utf-8" },
+});
+
+const menu = "CON Welcome to SafariStay\n1. Accommodation\n2. Rides\n3. Event venues\n4. My bookings\n5. Help";
+
+function validDate(value: string): string | null {
+  if (!/^\d{8}$/.test(value)) return null;
+  const year = Number(value.slice(0, 4));
+  const month = Number(value.slice(4, 6));
+  const day = Number(value.slice(6, 8));
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
+  return `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}`;
 }
 
-interface USSDResponse {
-  response: string;
+function addDays(date: string, days: number): string {
+  const value = new Date(`${date}T00:00:00Z`);
+  value.setUTCDate(value.getUTCDate() + days);
+  return value.toISOString().slice(0, 10);
 }
 
-// Simple in-memory session storage (in production, use a database)
-const sessions: Record<string, { state: string; data: Record<string, any> }> = {};
+async function loadListings(supabase: ReturnType<typeof createClient>, kind: ServiceKind, city?: string) {
+  const { table, rate } = serviceConfig[kind];
+  let query = supabase.from(table)
+    .select(`id,title,city,provider_id,${rate},provider:providers(business_phone,business_email)`)
+    .eq("available", true)
+    .eq("status", "approved")
+    .order("title")
+    .limit(100);
+  if (city) query = query.eq("city", city);
+  const { data, error } = await query;
+  if (error) throw error;
+  return (data || []) as Listing[];
+}
 
 serve(async (req) => {
-  if (req.method === 'OPTIONS') {
-    return new Response(null, { headers: corsHeaders });
-  }
+  if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+  if (req.method !== "POST") return reply("END Method not allowed.", 405);
+
+  const expectedToken = Deno.env.get("AT_USSD_TOKEN");
+  const suppliedToken = new URL(req.url).searchParams.get("token");
+  if (!expectedToken || suppliedToken !== expectedToken) return reply("END USSD service is not configured.", 503);
 
   try {
-    const formData = await req.formData();
-    
-    const sessionId = formData.get('sessionId') as string;
-    const serviceCode = formData.get('serviceCode') as string;
-    const phoneNumber = formData.get('phoneNumber') as string;
-    const text = formData.get('text') as string;
-
-    console.log('USSD Request:', { sessionId, serviceCode, phoneNumber, text });
-
-    // Parse user input
-    const inputs = text ? text.split('*') : [];
-    const latestInput = inputs[inputs.length - 1] || '';
-    const inputLevel = inputs.length;
-
-    // Get or create session
-    if (!sessions[sessionId]) {
-      sessions[sessionId] = { state: 'main', data: {} };
+    const contentType = req.headers.get("content-type") || "";
+    let callback: Record<string, unknown>;
+    if (contentType.includes("application/json")) {
+      callback = await req.json();
+    } else {
+      const fields = new URLSearchParams(await req.text());
+      callback = Object.fromEntries(fields.entries());
     }
-    const session = sessions[sessionId];
+    const sessionId = String(callback.sessionId || "");
+    const phoneNumber = String(callback.phoneNumber || "").trim();
+    const text = String(callback.text || "").trim();
+    if (!sessionId || !/^\+?[\d\s()-]{7,20}$/.test(phoneNumber)) return reply("END We could not read your phone number. Please try again.");
 
-    let response = '';
+    const supabaseUrl = Deno.env.get("SUPABASE_URL");
+    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    if (!supabaseUrl || !serviceRoleKey) return reply("END Booking service is temporarily unavailable.", 503);
+    const supabase = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false } });
 
-    // Main Menu
-    if (text === '') {
-      response = `CON Welcome to SafariStay!\n` +
-        `Your African Adventure Awaits\n\n` +
-        `1. Find Accommodation\n` +
-        `2. Book a Ride\n` +
-        `3. Event Venues\n` +
-        `4. My Bookings\n` +
-        `5. Help`;
+    if (!text) return reply(menu);
+    const parts = text.split("*");
+    const root = parts[0];
+    if (root === "5" && parts.length === 1) {
+      return reply("END SafariStay help: Browse available stays, rides, or venues and confirm your request. Provider confirmation will follow by SMS.");
     }
-    // Accommodation Menu
-    else if (text === '1') {
-      session.state = 'accommodation';
-      response = `CON Select Location:\n\n` +
-        `1. Nairobi\n` +
-        `2. Dar es Salaam\n` +
-        `3. Cape Town\n` +
-        `4. Zanzibar\n` +
-        `0. Back`;
+    if (root === "4" && parts.length === 1) {
+      const { data, error } = await supabase.from("bookings")
+        .select("id,service_type,total_amount,status,created_at")
+        .eq("customer_phone", phoneNumber)
+        .order("created_at", { ascending: false })
+        .limit(3);
+      if (error) throw error;
+      if (!data?.length) return reply("END No bookings found for this phone number.");
+      const rows = data.map((booking, i) => `${i + 1}. ${booking.service_type.replace("_", " ")} - ${booking.status} - TSh ${booking.total_amount}`).join("\n");
+      return reply(`END Your recent bookings:\n${rows}`);
     }
-    // Accommodation - Location Selected
-    else if (text.startsWith('1*') && inputLevel === 2) {
-      const locations = ['Nairobi', 'Dar es Salaam', 'Cape Town', 'Zanzibar'];
-      const locationIndex = parseInt(latestInput) - 1;
-      
-      if (locationIndex >= 0 && locationIndex < locations.length) {
-        session.data.location = locations[locationIndex];
-        response = `CON Accommodations in ${locations[locationIndex]}:\n\n` +
-          `1. Safari Lodge - $250/night\n` +
-          `2. Beach Resort - $180/night\n` +
-          `3. City Hotel - $120/night\n` +
-          `0. Back`;
-      } else if (latestInput === '0') {
-        response = `CON Welcome to SafariStay!\n\n` +
-          `1. Find Accommodation\n` +
-          `2. Book a Ride\n` +
-          `3. Event Venues\n` +
-          `4. My Bookings\n` +
-          `5. Help`;
+
+    const kind: ServiceKind | null = root === "1" ? "accommodation" : root === "2" ? "ride" : root === "3" ? "event_hall" : null;
+    if (!kind) return reply(`${menu}\n0. Start again`);
+    if (parts.length === 2 && parts[1] === "0") return reply("END Booking request cancelled.");
+    if (parts.length === 1) {
+      const listings = await loadListings(supabase, kind);
+      const cities = [...new Set(listings.map((listing) => listing.city).filter(Boolean))].slice(0, 5);
+      if (!cities.length) return reply("END There are no available listings in this category yet.");
+      return reply(`CON Choose a ${serviceConfig[kind].label.toLowerCase()} location:\n${cities.map((city, i) => `${i + 1}. ${city}`).join("\n")}\n0. Cancel`);
+    }
+
+    const cityIndex = Number(parts[1]) - 1;
+    const allListings = await loadListings(supabase, kind);
+    const cities = [...new Set(allListings.map((listing) => listing.city).filter(Boolean))].slice(0, 5);
+    if (!Number.isInteger(cityIndex) || !cities[cityIndex]) return reply("END Invalid location. Please dial again.");
+    const city = cities[cityIndex];
+    const listings = await loadListings(supabase, kind, city);
+    if (parts.length === 2) {
+      const choices = listings.slice(0, 5);
+      if (!choices.length) return reply("END There are no available listings in this location yet.");
+      const rateKey = serviceConfig[kind].rate as keyof Listing;
+      const rows = choices.map((listing, i) => `${i + 1}. ${listing.title} - TSh ${listing[rateKey]}`).join("\n");
+      return reply(`CON Choose a listing:\n${rows}\n0. Cancel`);
+    }
+
+    const listingIndex = Number(parts[2]) - 1;
+    if (parts.length === 3 && parts[2] === "0") return reply("END Booking request cancelled.");
+    const listing = listings[listingIndex];
+    if (!Number.isInteger(listingIndex) || !listing || listingIndex >= 5) return reply("END Invalid listing. Please dial again.");
+    const { unit } = serviceConfig[kind];
+    if (parts.length === 3) return reply("CON Enter start/check-in date as YYYYMMDD:");
+
+    const today = new Date().toISOString().slice(0, 10);
+    const dateIndex = parts.findIndex((part, index) => index >= 3 && (validDate(part) || "") >= today && !!validDate(part));
+    if (dateIndex < 0) return reply("CON Enter a valid date today or later as YYYYMMDD:");
+    const date = validDate(parts[dateIndex])!;
+
+    const quantityIndex = parts.findIndex((part, index) => index > dateIndex && Number.isInteger(Number(part)) && Number(part) >= 1 && Number(part) <= 30);
+    if (quantityIndex < 0) return reply(`CON Enter a whole number of ${unit} from 1 to 30:`);
+    const quantity = Number(parts[quantityIndex]);
+    const rateKey = serviceConfig[kind].rate as keyof Listing;
+    const rate = Number(listing[rateKey] || 0);
+    if (!Number.isFinite(rate) || rate <= 0) return reply("END This listing is not available for booking.");
+    const total = Math.round(rate * quantity * 100) / 100;
+    const endDate = addDays(date, kind === "event_hall" ? 0 : quantity);
+
+    if (parts.length <= quantityIndex + 1) {
+      const dateLabel = kind === "accommodation" ? `Check-in ${date}` : kind === "ride" ? `Start ${date}` : `Event date ${date}`;
+      return reply(`CON ${listing.title}\n${dateLabel}\n${quantity} ${unit}\nTotal TSh ${total}\n1. Send booking request\n0. Cancel`);
+    }
+    const decisionIndex = parts.findIndex((part, index) => index > quantityIndex && ["0", "1"].includes(part));
+    if (decisionIndex < 0) return reply("CON Reply 1 to send the request or 0 to cancel.");
+    if (parts[decisionIndex] === "0") return reply("END Booking request cancelled.");
+
+    const { data: existingBooking, error: existingBookingError } = await supabase.from("bookings")
+      .select("id")
+      .eq("ussd_session_id", sessionId)
+      .maybeSingle();
+    if (existingBookingError) throw existingBookingError;
+    if (existingBooking) return reply(`END Your request is already recorded. Ref ${existingBooking.id.slice(0, 8)}.`);
+
+    const notes = kind === "event_hall" ? `USSD request; duration: ${quantity} hours` : "USSD booking request";
+    const booking = {
+      user_id: null,
+      provider_id: listing.provider_id,
+      service_type: kind,
+      service_id: listing.id,
+      check_in: kind === "accommodation" ? date : null,
+      check_out: kind === "accommodation" ? endDate : null,
+      start_date: kind === "ride" || kind === "event_hall" ? date : null,
+      end_date: kind === "ride" ? endDate : kind === "event_hall" ? date : null,
+      guests: 1,
+      total_amount: total,
+      status: "pending",
+      notes,
+      customer_phone: phoneNumber,
+      booking_source: "ussd",
+      ussd_session_id: sessionId,
+    };
+    const { data: savedBooking, error: bookingError } = await supabase.from("bookings").insert(booking).select("id").single();
+    if (bookingError) throw bookingError;
+
+    const provider = listing.provider;
+    let smsAccepted = false;
+    try {
+      const notificationResponse = await fetch(`${supabaseUrl}/functions/v1/send-booking-notification`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", apikey: serviceRoleKey, Authorization: `Bearer ${serviceRoleKey}` },
+        body: JSON.stringify({
+          type: kind,
+          serviceName: listing.title,
+          customerPhone: phoneNumber,
+          providerPhone: provider?.business_phone || undefined,
+          providerEmail: provider?.business_email || undefined,
+          checkIn: kind === "accommodation" ? date : undefined,
+          checkOut: kind === "accommodation" ? endDate : undefined,
+          startDate: kind === "ride" ? date : undefined,
+          endDate: kind === "ride" ? endDate : undefined,
+          eventDate: kind === "event_hall" ? date : undefined,
+          hours: kind === "event_hall" ? quantity : undefined,
+          totalAmount: total,
+          bookingStatus: "pending",
+          bookingId: savedBooking.id,
+          language: phoneNumber.startsWith("+255") ? "sw" : "en",
+        }),
+      });
+      if (notificationResponse.ok) {
+        const notificationResult = await notificationResponse.json();
+        smsAccepted = notificationResult?.results?.sms?.sent === true;
       } else {
-        response = `END Invalid selection. Please try again.`;
+        console.error("USSD booking notification failed:", await notificationResponse.text());
       }
-    }
-    // Accommodation - Property Selected
-    else if (text.startsWith('1*') && inputLevel === 3) {
-      const properties = ['Safari Lodge', 'Beach Resort', 'City Hotel'];
-      const propertyIndex = parseInt(latestInput) - 1;
-      
-      if (propertyIndex >= 0 && propertyIndex < properties.length) {
-        session.data.property = properties[propertyIndex];
-        response = `CON ${properties[propertyIndex]}\n` +
-          `Location: ${session.data.location}\n\n` +
-          `Enter number of nights (1-30):`;
-      } else if (latestInput === '0') {
-        response = `CON Select Location:\n\n` +
-          `1. Nairobi\n` +
-          `2. Dar es Salaam\n` +
-          `3. Cape Town\n` +
-          `4. Zanzibar\n` +
-          `0. Back`;
-      } else {
-        response = `END Invalid selection.`;
-      }
-    }
-    // Accommodation - Nights Entered
-    else if (text.startsWith('1*') && inputLevel === 4) {
-      const nights = parseInt(latestInput);
-      
-      if (nights >= 1 && nights <= 30) {
-        session.data.nights = nights;
-        const prices: Record<string, number> = { 'Safari Lodge': 250, 'Beach Resort': 180, 'City Hotel': 120 };
-        const total = (prices[session.data.property] || 150) * nights;
-        session.data.total = total;
-        
-        response = `CON Booking Summary:\n\n` +
-          `${session.data.property}\n` +
-          `${session.data.location}\n` +
-          `${nights} night(s)\n` +
-          `Total: $${total}\n\n` +
-          `1. Confirm Booking\n` +
-          `0. Cancel`;
-      } else {
-        response = `END Invalid number of nights. Please enter 1-30.`;
-      }
-    }
-    // Accommodation - Confirm Booking
-    else if (text.startsWith('1*') && inputLevel === 5) {
-      if (latestInput === '1') {
-        // In production, save booking to database
-        const bookingRef = `SF${Date.now().toString().slice(-6)}`;
-        
-        response = `END Booking Confirmed!\n\n` +
-          `Ref: ${bookingRef}\n` +
-          `${session.data.property}\n` +
-          `${session.data.nights} night(s)\n` +
-          `Total: $${session.data.total}\n\n` +
-          `SMS confirmation sent to ${phoneNumber}`;
-        
-        // Clean up session
-        delete sessions[sessionId];
-      } else {
-        response = `END Booking cancelled.`;
-        delete sessions[sessionId];
-      }
-    }
-    // Rides Menu
-    else if (text === '2') {
-      session.state = 'rides';
-      response = `CON Select Vehicle Type:\n\n` +
-        `1. Safari Vehicle - $150/day\n` +
-        `2. Airport Transfer - $80\n` +
-        `3. City Tour - $45/tour\n` +
-        `4. Minibus (15 seats) - $200/day\n` +
-        `0. Back`;
-    }
-    // Rides - Vehicle Selected
-    else if (text.startsWith('2*') && inputLevel === 2) {
-      const vehicles = [
-        { name: 'Safari Vehicle', price: 150, unit: 'day' },
-        { name: 'Airport Transfer', price: 80, unit: 'trip' },
-        { name: 'City Tour', price: 45, unit: 'tour' },
-        { name: 'Minibus', price: 200, unit: 'day' }
-      ];
-      const vehicleIndex = parseInt(latestInput) - 1;
-      
-      if (vehicleIndex >= 0 && vehicleIndex < vehicles.length) {
-        session.data.vehicle = vehicles[vehicleIndex];
-        response = `CON ${vehicles[vehicleIndex].name}\n` +
-          `$${vehicles[vehicleIndex].price}/${vehicles[vehicleIndex].unit}\n\n` +
-          `1. Book Now\n` +
-          `2. View Details\n` +
-          `0. Back`;
-      } else if (latestInput === '0') {
-        response = `CON Welcome to SafariStay!\n\n` +
-          `1. Find Accommodation\n` +
-          `2. Book a Ride\n` +
-          `3. Event Venues\n` +
-          `4. My Bookings\n` +
-          `5. Help`;
-      } else {
-        response = `END Invalid selection.`;
-      }
-    }
-    // Rides - Book Now
-    else if (text.startsWith('2*') && inputLevel === 3 && latestInput === '1') {
-      const bookingRef = `SR${Date.now().toString().slice(-6)}`;
-      
-      response = `END Ride Booked!\n\n` +
-        `Ref: ${bookingRef}\n` +
-        `${session.data.vehicle.name}\n` +
-        `$${session.data.vehicle.price}\n\n` +
-        `Our driver will contact you shortly at ${phoneNumber}`;
-      
-      delete sessions[sessionId];
-    }
-    // Events Menu
-    else if (text === '3') {
-      session.state = 'events';
-      response = `CON Event Venues:\n\n` +
-        `1. Grand Ballroom (500 guests)\n` +
-        `2. Conference Room (200 guests)\n` +
-        `3. Garden Pavilion (400 guests)\n` +
-        `4. Boardroom (25 guests)\n` +
-        `0. Back`;
-    }
-    // My Bookings
-    else if (text === '4') {
-      // In production, fetch from database
-      response = `CON My Recent Bookings:\n\n` +
-        `1. Safari Lodge - Pending\n` +
-        `2. Airport Transfer - Confirmed\n` +
-        `3. No more bookings\n\n` +
-        `0. Back`;
-    }
-    // Help
-    else if (text === '5') {
-      response = `END SafariStay Help\n\n` +
-        `Call: +254 700 123 456\n` +
-        `Email: help@safaristay.com\n` +
-        `Web: www.safaristay.com\n\n` +
-        `For urgent matters, call our 24/7 helpline.`;
-    }
-    else {
-      response = `END Invalid option. Please dial ${serviceCode} to start again.`;
-      delete sessions[sessionId];
+    } catch (notificationError) {
+      console.error("USSD booking notification failed:", notificationError);
     }
 
-    console.log('USSD Response:', response);
-
-    return new Response(response, {
-      headers: { 
-        ...corsHeaders,
-        'Content-Type': 'text/plain'
-      },
-    });
-
+    return reply(`END Request received. Ref ${savedBooking.id.slice(0, 8)}. It is pending provider confirmation.${smsAccepted ? ` An SMS update is queued for ${phoneNumber}.` : " Please keep this reference; SMS is unavailable right now."}`);
   } catch (error) {
-    console.error('USSD Error:', error);
-    return new Response('END An error occurred. Please try again later.', {
-      headers: { 
-        ...corsHeaders,
-        'Content-Type': 'text/plain'
-      },
-    });
+    console.error("USSD booking error:", error);
+    return reply("END We could not process that request. Please try again later.", 500);
   }
 });

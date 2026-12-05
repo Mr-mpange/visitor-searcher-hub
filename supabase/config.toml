@@ -1,4 +1,4 @@
-project_id = "xxkvgswqhzmqsbeiaswb"
+project_id = "wawsexujzlvmalrotksu"
 
 [functions.post-booking-call]
 verify_jwt = false
@@ -7,4 +7,7 @@ verify_jwt = false
 verify_jwt = false
 
 [functions.snippe-webhook]
+verify_jwt = false
+
+[functions.ussd-handler]
 verify_jwt = false

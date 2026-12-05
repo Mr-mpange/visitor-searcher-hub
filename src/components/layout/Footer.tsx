@@ -34,7 +34,7 @@ export const Footer = () => {
   };
 
   return (
-    <footer className="bg-foreground text-primary-foreground">
+    <footer className="bg-slate-950 text-slate-50">
       <div className="container mx-auto px-4 lg:px-8">
         <div className="py-12 lg:py-16 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-8 lg:gap-12">
           <div className="lg:col-span-2">
@@ -46,10 +46,10 @@ export const Footer = () => {
                 Safari<span className="text-accent">Stay</span>
               </span>
             </Link>
-            <p className="text-primary-foreground/70 text-sm leading-relaxed mb-6 max-w-sm">
+            <p className="text-slate-300 text-sm leading-relaxed mb-6 max-w-sm">
               {t("footer_desc")}
             </p>
-            <div className="space-y-3 text-sm text-primary-foreground/70">
+            <div className="space-y-3 text-sm text-slate-300">
               <div className="flex items-center gap-3">
                 <Phone className="w-4 h-4 text-accent" />
                 <span>+254 700 000 000</span>
@@ -66,7 +66,7 @@ export const Footer = () => {
             <ul className="space-y-3">
               {footerLinks.services.map((link) => (
                 <li key={link.label}>
-                  <Link to={link.href} className="text-sm text-primary-foreground/70 hover:text-accent transition-colors">
+                  <Link to={link.href} className="text-sm text-slate-300 hover:text-orange-300 transition-colors">
                     {link.label}
                   </Link>
                 </li>
@@ -79,7 +79,7 @@ export const Footer = () => {
             <ul className="space-y-3">
               {footerLinks.company.map((link) => (
                 <li key={link.label}>
-                  <Link to={link.href} className="text-sm text-primary-foreground/70 hover:text-accent transition-colors">
+                  <Link to={link.href} className="text-sm text-slate-300 hover:text-orange-300 transition-colors">
                     {link.label}
                   </Link>
                 </li>
@@ -92,7 +92,7 @@ export const Footer = () => {
             <ul className="space-y-3">
               {footerLinks.support.map((link) => (
                 <li key={link.label}>
-                  <Link to={link.href} className="text-sm text-primary-foreground/70 hover:text-accent transition-colors">
+                  <Link to={link.href} className="text-sm text-slate-300 hover:text-orange-300 transition-colors">
                     {link.label}
                   </Link>
                 </li>
@@ -102,7 +102,7 @@ export const Footer = () => {
         </div>
 
         <div className="py-6 border-t border-primary-foreground/10 flex flex-col md:flex-row items-center justify-between gap-4">
-          <p className="text-sm text-primary-foreground/50">
+          <p className="text-sm text-slate-400">
             © {new Date().getFullYear()} SafariStay. {t("all_rights_reserved")}
           </p>
           <div className="flex items-center gap-4">

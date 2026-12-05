@@ -12,14 +12,54 @@ serve(async (req) => {
   }
 
   try {
-    const body = await req.json();
-    console.log('Snippe webhook received:', JSON.stringify(body));
+    const webhookSecret = Deno.env.get('SNIPPE_WEBHOOK_SECRET');
+    if (!webhookSecret) {
+      console.error('SNIPPE_WEBHOOK_SECRET is not configured');
+      return new Response(JSON.stringify({ error: 'Webhook is not configured' }), {
+        status: 503,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
+    const timestamp = req.headers.get('X-Webhook-Timestamp') || '';
+    const signature = req.headers.get('X-Webhook-Signature') || '';
+    const timestampSeconds = Number(timestamp);
+    if (!/^\d+$/.test(timestamp) || !signature || Math.abs(Date.now() / 1000 - timestampSeconds) > 300) {
+      return new Response(JSON.stringify({ error: 'Invalid or expired webhook signature' }), {
+        status: 401,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
+    const rawBody = await req.text();
+    const key = await crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(webhookSecret),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign'],
+    );
+    const digest = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${timestamp}.${rawBody}`)));
+    const expectedSignature = [...digest].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+    const normalizedSignature = signature.toLowerCase();
+    const signaturesMatch = expectedSignature.length === normalizedSignature.length &&
+      [...expectedSignature].reduce((difference, char, index) => difference | (char.charCodeAt(0) ^ normalizedSignature.charCodeAt(index)), 0) === 0;
+    if (!signaturesMatch) {
+      return new Response(JSON.stringify({ error: 'Invalid or expired webhook signature' }), {
+        status: 401,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
+    const body = JSON.parse(rawBody);
+    console.log('Verified Snippe webhook received:', body.type || req.headers.get('X-Webhook-Event'));
 
     const eventType = req.headers.get('X-Webhook-Event') || body.type;
 
+    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
     const supabase = createClient(
       Deno.env.get('SUPABASE_URL')!,
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
+      serviceRoleKey
     );
 
     if (eventType === 'payment.completed') {
@@ -28,23 +68,28 @@ serve(async (req) => {
 
       if (bookingId) {
         // Update booking status to confirmed
-        const { error } = await supabase
+        const { data: confirmedBooking, error } = await supabase
           .from('bookings')
           .update({ status: 'confirmed' })
-          .eq('id', bookingId);
+          .eq('id', bookingId)
+          .eq('status', 'pending')
+          .select('id')
+          .maybeSingle();
 
         if (error) {
           console.error('Error updating booking:', error);
-        } else {
+        } else if (confirmedBooking) {
           console.log(`Booking ${bookingId} confirmed via Snippe payment`);
+        } else {
+          console.log(`Booking ${bookingId} was already processed or is no longer pending`);
         }
 
         // Fetch full booking details
-        const { data: booking } = await supabase
+        const { data: booking } = confirmedBooking ? await supabase
           .from('bookings')
           .select('*')
           .eq('id', bookingId)
-          .maybeSingle();
+          .maybeSingle() : { data: null };
 
         if (booking && payment?.metadata) {
           const customerPhone = payment.customer_phone || payment?.customer?.phone || '';
@@ -59,13 +104,19 @@ serve(async (req) => {
           // 1. Send thank-you SMS + email notification
           await fetch(`${supabaseUrl}/functions/v1/send-booking-notification`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              apikey: serviceRoleKey,
+              Authorization: `Bearer ${serviceRoleKey}`,
+            },
             body: JSON.stringify({
               type: serviceType,
               serviceName,
               customerPhone,
               customerEmail,
               totalAmount: booking.total_amount,
+              bookingStatus: 'confirmed',
+              bookingId: booking.id,
               checkIn: booking.check_in,
               checkOut: booking.check_out,
               startDate: booking.start_date,
@@ -79,7 +130,11 @@ serve(async (req) => {
           if (customerPhone) {
             await fetch(`${supabaseUrl}/functions/v1/post-booking-call`, {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers: {
+                'Content-Type': 'application/json',
+                apikey: serviceRoleKey,
+                Authorization: `Bearer ${serviceRoleKey}`,
+              },
               body: JSON.stringify({
                 customerPhone,
                 serviceName,

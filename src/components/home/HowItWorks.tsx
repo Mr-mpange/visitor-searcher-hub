@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 import { useLanguage } from "@/contexts/LanguageContext";
 
 const STEP_DURATION = 5000; // ms per step
+const ussdCode = import.meta.env.VITE_USSD_ENABLED === "true" ? import.meta.env.VITE_USSD_CODE?.trim() : "";
 
 const stepKeys = [
   { id: 1, icon: Search, titleKey: "step_search", descKey: "step_search_desc", accent: "primary" },
@@ -179,7 +180,6 @@ const PhoneScreen3 = () => (
       {[
         { name: "M-Pesa", detail: "+254 7** ***89", selected: true },
         { name: "Credit Card", detail: "•••• 4242", selected: false },
-        { name: "USSD", detail: "*384*123#", selected: false },
       ].map((m) => (
         <div key={m.name} className={cn(
           "rounded-xl p-2.5 flex items-center gap-2.5 border-2 transition-colors",
@@ -227,8 +227,8 @@ const PhoneScreen4 = () => (
       <div className="w-14 h-14 rounded-full bg-success/10 flex items-center justify-center mb-3">
         <Check className="w-7 h-7 text-success" />
       </div>
-      <p className="text-[15px] font-bold text-foreground mb-1">Booking Confirmed!</p>
-      <p className="text-[10px] text-muted-foreground text-center mb-4">Your reservation at Serengeti Safari Lodge is confirmed.</p>
+      <p className="text-[15px] font-bold text-foreground mb-1">Booking Request Received</p>
+      <p className="text-[10px] text-muted-foreground text-center mb-4">Your request is waiting for provider confirmation.</p>
       <div className="w-full bg-muted/50 rounded-xl p-3 space-y-2 mb-3">
         <div className="flex items-center gap-2">
           <div className="w-8 h-8 rounded-lg bg-primary/20 flex items-center justify-center">
@@ -245,18 +245,8 @@ const PhoneScreen4 = () => (
           <span className="text-foreground font-mono font-medium">SF-2026-0847</span>
         </div>
         <div className="flex justify-between text-[10px]">
-          <span className="text-muted-foreground">Amount paid</span>
-          <span className="text-success font-bold">$1,250</span>
-        </div>
-      </div>
-      <div className="w-full space-y-1.5">
-        <div className="flex items-center gap-2 bg-success/5 rounded-lg p-2">
-          <Phone className="w-3 h-3 text-success" />
-          <p className="text-[9px] text-success font-medium">Voice confirmation call initiated</p>
-        </div>
-        <div className="flex items-center gap-2 bg-primary/5 rounded-lg p-2">
-          <Globe className="w-3 h-3 text-primary" />
-          <p className="text-[9px] text-primary font-medium">SMS confirmation sent</p>
+          <span className="text-muted-foreground">Estimated total</span>
+          <span className="text-foreground font-bold">$1,250</span>
         </div>
       </div>
     </div>
@@ -270,15 +260,17 @@ const PhoneScreen4 = () => (
 
 /* ─── USSD Old-Style Phone Screen ─── */
 const PhoneScreen5 = () => {
-  const ussdFlow = [
-    { prompt: "Dial *384*123#", response: null },
-    { prompt: null, response: "Welcome to SafariConnect\n1. Accommodations\n2. Rides\n3. Event Halls\n0. Exit" },
+  const ussdFlow = ussdCode ? [
+    { prompt: `Dial ${ussdCode}`, response: null },
+    { prompt: null, response: "Welcome to SafariStay\n1. Accommodation\n2. Rides\n3. Event venues\n4. My bookings\n5. Help" },
     { prompt: "Reply: 1", response: null },
-    { prompt: null, response: "Select Location:\n1. Serengeti, TZ\n2. Zanzibar\n3. Cape Town, SA\n0. Back" },
+    { prompt: null, response: "Choose a location from the available listings" },
     { prompt: "Reply: 1", response: null },
-    { prompt: null, response: "Serengeti Safari Lodge\n$250/night\n\n1. Book Now\n2. More Info\n0. Back" },
+    { prompt: null, response: "Choose a listing, enter your date and length of stay" },
     { prompt: "Reply: 1", response: null },
-    { prompt: null, response: "Booking Confirmed!\nRef: SF-2026-0847\nM-Pesa prompt sent\nto +254 7** ***89" },
+    { prompt: null, response: "Request received. Pending provider confirmation." },
+  ] : [
+    { prompt: null, response: "USSD booking is not available yet. Please use the website to make a booking." },
   ];
 
   const [visibleLines, setVisibleLines] = useState(0);
@@ -623,7 +615,7 @@ export const HowItWorks = () => {
             <div className="lg:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-4 lg:gap-6">
               {[
                 { icon: Globe, title: "Web Booking", desc: "Book through our website anytime, anywhere with full access to all features." },
-                { icon: Phone, title: "USSD Booking", desc: "Dial *384*123# from any phone — no internet required!" },
+                { icon: Phone, title: "USSD Booking", desc: ussdCode ? `Dial ${ussdCode} from your mobile phone to send a booking request.` : "USSD booking is not available yet. Use the website to browse and book." },
               ].map((method) => (
                 <div
                   key={method.title}

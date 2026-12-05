@@ -1,8 +1,8 @@
 import { Link } from "react-router-dom";
 import { ArrowRight, Bed, Car, PartyPopper } from "lucide-react";
 import { useLanguage } from "@/contexts/LanguageContext";
-import accommodationImg from "@/assets/accommodation-1.jpg";
-import ridesImg from "@/assets/rides-1.jpg";
+import accommodationImg from "@/assets/accommodation-city-apartment-realistic.jpg";
+import ridesImg from "@/assets/rides-safari-vehicle-realistic.jpg";
 import eventHallImg from "@/assets/event-hall-1.jpg";
 
 export const ServiceCategories = () => {

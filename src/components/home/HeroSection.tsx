@@ -8,6 +8,7 @@ import heroBg from "@/assets/hero-bg.jpg";
 export const HeroSection = () => {
   const [searchType, setSearchType] = useState<"accommodation" | "rides" | "events">("accommodation");
   const { t } = useLanguage();
+  const ussdCode = import.meta.env.VITE_USSD_ENABLED === "true" ? import.meta.env.VITE_USSD_CODE?.trim() : "";
 
   const tabs = [
     { key: "accommodation", label: t("stays") },
@@ -26,11 +27,6 @@ export const HeroSection = () => {
 
       <div className="container relative z-10 mx-auto px-4 lg:px-8 pt-24 pb-16">
         <div className="max-w-4xl mx-auto text-center">
-          <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-primary-foreground/10 backdrop-blur-sm border border-primary-foreground/20 mb-6 animate-fade-in">
-            <Star className="w-4 h-4 text-accent fill-accent" />
-            <span className="text-sm text-primary-foreground/90">{t("hero_badge")}</span>
-          </div>
-
           <h1 className="text-4xl md:text-5xl lg:text-6xl xl:text-7xl font-display font-bold text-primary-foreground mb-6 leading-tight animate-fade-in-up">
             {t("hero_title_1")}
             <br />
@@ -97,11 +93,18 @@ export const HeroSection = () => {
           </div>
 
           <div className="flex flex-col sm:flex-row items-center justify-center gap-4 mt-8 animate-fade-in" style={{ animationDelay: "0.3s" }}>
-            <div className="flex items-center gap-2 text-primary-foreground/80">
-              <Phone className="w-5 h-5" />
-              <span className="text-sm">{t("book_via_ussd")}</span>
-              <span className="font-semibold text-accent">*384*123#</span>
-            </div>
+            {ussdCode ? (
+              <a href={`tel:${ussdCode}`} className="flex items-center gap-2 text-primary-foreground/80">
+                <Phone className="w-5 h-5" />
+                <span className="text-sm">{t("book_via_ussd")}</span>
+                <span className="font-semibold text-accent">{ussdCode}</span>
+              </a>
+            ) : (
+              <Link to="/ussd" className="flex items-center gap-2 text-primary-foreground/80 hover:text-accent">
+                <Phone className="w-5 h-5" />
+                <span className="text-sm">{t("ussd_booking")}</span>
+              </Link>
+            )}
             <Link to="/how-it-works" className="text-sm text-primary-foreground/70 hover:text-accent flex items-center gap-1 transition-colors">
               {t("how_it_works_link")} <ArrowRight className="w-4 h-4" />
             </Link>

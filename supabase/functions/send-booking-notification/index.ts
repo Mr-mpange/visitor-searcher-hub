@@ -25,6 +25,8 @@ interface BookingNotification {
   dropoffLocation?: string;
   eventType?: string;
   totalAmount: number;
+  bookingStatus?: 'pending' | 'confirmed';
+  bookingId?: string;
   language?: 'en' | 'sw';
 }
 
@@ -104,6 +106,12 @@ serve(async (req) => {
     };
 
     smsMessage = smsTemplates[type]?.[lang] || smsTemplates[type]?.en || '';
+    if (body.bookingStatus === 'pending') {
+      const reference = body.bookingId ? ` Ref: ${body.bookingId.slice(0, 8)}.` : '';
+      smsMessage = lang === 'sw'
+        ? `SafariStay: Tumepokea ombi lako la ${serviceName}.${reference} Bado linasubiri uthibitisho wa mtoa huduma. Jumla: TSh ${totalAmount}. Tutakutumia taarifa kwa SMS.`
+        : `SafariStay: We received your request for ${serviceName}.${reference} It is pending provider confirmation. Total: TSh ${totalAmount}. We will text you with an update.`;
+    }
     
     switch (type) {
       case 'accommodation':
@@ -123,7 +131,7 @@ serve(async (req) => {
                 <p style="margin: 5px 0;"><strong>👥 Expected Guests:</strong> ${expectedGuests}</p>
                 <p style="margin: 5px 0;"><strong>⏰ Duration:</strong> ${hours} hours</p>
                 <hr style="border: none; border-top: 1px solid #eee; margin: 15px 0;">
-                <p style="margin: 5px 0; font-size: 20px;"><strong>Total: $${totalAmount}</strong></p>
+                <p style="margin: 5px 0; font-size: 20px;"><strong>Total: TSh ${totalAmount}</strong></p>
               </div>
               <p style="color: #666; font-size: 14px;">Thank you for choosing SafariStay for your event!</p>
             </div>
@@ -136,7 +144,8 @@ serve(async (req) => {
     const providerSmsMessage = `New Booking Alert!\n\n` +
       `Service: ${serviceName}\n` +
       `Type: ${type.replace('_', ' ')}\n` +
-      `Amount: $${totalAmount}\n\n` +
+      `Customer: ${customerPhone || 'See your dashboard'}\n` +
+      `Amount: TSh ${totalAmount}\n\n` +
       `Check your dashboard for details.`;
     
     const providerEmailSubject = `New Booking: ${serviceName}`;
@@ -151,7 +160,7 @@ serve(async (req) => {
           <div style="background: white; padding: 20px; border-radius: 8px; margin: 20px 0;">
             <h3 style="margin: 0 0 15px 0; color: #333;">${serviceName}</h3>
             <p style="margin: 5px 0;"><strong>Type:</strong> ${type.replace('_', ' ')}</p>
-            <p style="margin: 5px 0; font-size: 20px;"><strong>Amount: $${totalAmount}</strong></p>
+            <p style="margin: 5px 0; font-size: 20px;"><strong>Amount: TSh ${totalAmount}</strong></p>
           </div>
           <p style="color: #666; font-size: 14px;">Log in to your provider dashboard to view full booking details and manage this reservation.</p>
         </div>
@@ -188,8 +197,15 @@ serve(async (req) => {
 
           const result = await response.json();
           console.log(`SMS sent to ${recipient.phone}:`, result);
-          results.sms.sent = true;
-          results.sms.message = 'SMS notifications sent';
+          const recipients = result?.SMSMessageData?.Recipients || [];
+          const accepted = response.ok && recipients.some((entry: { statusCode?: number | string }) => [100, 101, 102].includes(Number(entry.statusCode)));
+          if (accepted) {
+            results.sms.sent = true;
+            results.sms.message = 'SMS accepted for delivery by Africa\'s Talking';
+          } else {
+            console.error(`SMS was not accepted for ${recipient.phone}:`, result);
+            results.sms.message = result?.SMSMessageData?.Message || 'SMS was rejected by Africa\'s Talking';
+          }
         } catch (smsError) {
           console.error(`Failed to send SMS to ${recipient.phone}:`, smsError);
         }

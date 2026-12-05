@@ -10,9 +10,9 @@ import {
   Fuel, Settings, Filter, Grid, List, Calendar, Clock
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import safariVehicleImg from "@/assets/rides-safari-vehicle.jpg";
-import airportTransferImg from "@/assets/rides-airport-transfer.jpg";
-import tourVanImg from "@/assets/rides-tour-van.jpg";
+import safariVehicleImg from "@/assets/rides-safari-vehicle-realistic.jpg";
+import airportTransferImg from "@/assets/rides-airport-transfer-realistic.jpg";
+import tourVanImg from "@/assets/rides-tour-van-realistic.jpg";
 
 // Mock data
 const rides = [
