@@ -92,10 +92,10 @@ serve(async (req) => {
           .maybeSingle() : { data: null };
 
         if (booking && payment?.metadata) {
-          const customerPhone = payment.customer_phone || payment?.customer?.phone || '';
+          const customerPhone = payment.customer_phone || payment?.customer?.phone || booking.customer_phone || '';
           const customerEmail = payment.customer_email || payment?.customer?.email || '';
-          const serviceName = payment.metadata.service_name || '';
-          const serviceType = payment.metadata.service_type || '';
+          const serviceName = payment.metadata.service_name || 'SafariStay booking';
+          const serviceType = payment.metadata.service_type || booking.service_type;
           const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
 
           // Detect language: default to Swahili for TZ numbers, English otherwise
@@ -151,15 +151,16 @@ serve(async (req) => {
           }
         }
       }
-    } else if (eventType === 'payment.failed') {
+    } else if (['payment.failed', 'payment.expired', 'payment.voided'].includes(eventType)) {
       const payment = body.data;
       const bookingId = payment?.metadata?.booking_id;
       if (bookingId) {
         await supabase
           .from('bookings')
           .update({ status: 'cancelled' })
-          .eq('id', bookingId);
-        console.log(`Booking ${bookingId} cancelled due to failed payment`);
+          .eq('id', bookingId)
+          .eq('status', 'pending');
+        console.log(`Booking ${bookingId} cancelled due to ${eventType}`);
       }
     }
 

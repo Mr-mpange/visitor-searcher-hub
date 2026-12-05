@@ -27,6 +27,7 @@ interface BookingNotification {
   totalAmount: number;
   bookingStatus?: 'pending' | 'confirmed';
   bookingId?: string;
+  checkoutUrl?: string;
   language?: 'en' | 'sw';
 }
 
@@ -108,9 +109,13 @@ serve(async (req) => {
     smsMessage = smsTemplates[type]?.[lang] || smsTemplates[type]?.en || '';
     if (body.bookingStatus === 'pending') {
       const reference = body.bookingId ? ` Ref: ${body.bookingId.slice(0, 8)}.` : '';
-      smsMessage = lang === 'sw'
-        ? `SafariStay: Tumepokea ombi lako la ${serviceName}.${reference} Bado linasubiri uthibitisho wa mtoa huduma. Jumla: TSh ${totalAmount}. Tutakutumia taarifa kwa SMS.`
-        : `SafariStay: We received your request for ${serviceName}.${reference} It is pending provider confirmation. Total: TSh ${totalAmount}. We will text you with an update.`;
+      smsMessage = body.checkoutUrl
+        ? lang === 'sw'
+          ? `SafariStay: Lipa TSh ${totalAmount} kwa ${serviceName}.${reference} Kiungo cha malipo: ${body.checkoutUrl} Malipo yakikamilika, nafasi itathibitishwa.`
+          : `SafariStay: Pay TSh ${totalAmount} for ${serviceName}.${reference} Checkout: ${body.checkoutUrl} Your booking is confirmed after payment.`
+        : lang === 'sw'
+          ? `SafariStay: Tumepokea ombi lako la ${serviceName}.${reference} Bado linasubiri uthibitisho wa mtoa huduma. Jumla: TSh ${totalAmount}. Tutakutumia taarifa kwa SMS.`
+          : `SafariStay: We received your request for ${serviceName}.${reference} It is pending provider confirmation. Total: TSh ${totalAmount}. We will text you with an update.`;
     }
     
     switch (type) {

@@ -33,9 +33,9 @@ Find Place is a booking platform for stays, rides, and event venues. Web booking
 - Booking notifications
 
 **USSD Booking**
-- The callback supports browsing approved listings and creating pending booking requests
+- Callers can browse approved listings, receive a Snippe checkout link by SMS, and pay online
+- A successful Snippe webhook confirms the booking and sends a confirmation SMS
 - A shortcode, Africa's Talking configuration, and Supabase function deployment are required before callers can use it
-- USSD requests are pending provider confirmation; no USSD payment prompt is implemented
 
 **Admin**
 - User and listing management
@@ -135,4 +135,4 @@ For the Edge Functions, set these in your Supabase project secrets:
 - `AT_SHORTCODE` — optional SMS sender ID/shortcode
 - `AT_USSD_TOKEN` — long random token used to protect the public USSD callback URL
 
-After configuring secrets, apply migrations and deploy `ussd-handler` and `send-booking-notification`. Set the Africa's Talking USSD callback to `https://<project-ref>.supabase.co/functions/v1/ussd-handler?token=<AT_USSD_TOKEN>`. Set `VITE_USSD_ENABLED=true` and `VITE_USSD_CODE` to the actual provisioned service code only after the provider confirms it is active. USSD request state is carried in Africa's Talking's cumulative `text` field.
+After configuring secrets, apply migrations and deploy `ussd-handler`, `send-booking-notification`, `create-payment-session`, and `snippe-webhook`. Set the Africa's Talking USSD callback to `https://<project-ref>.supabase.co/functions/v1/ussd-handler?token=<AT_USSD_TOKEN>`. Set `VITE_USSD_ENABLED=true` and `VITE_USSD_CODE` to the actual provisioned service code only after the provider confirms it is active. USSD request state is carried in Africa's Talking's cumulative `text` field.

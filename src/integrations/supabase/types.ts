@@ -96,6 +96,8 @@ export type Database = {
           guests: number | null
           id: string
           notes: string | null
+          payment_checkout_url: string | null
+          payment_reference: string | null
           provider_id: string
           service_id: string
           service_type: Database["public"]["Enums"]["service_type"]
@@ -116,6 +118,8 @@ export type Database = {
           guests?: number | null
           id?: string
           notes?: string | null
+          payment_checkout_url?: string | null
+          payment_reference?: string | null
           provider_id: string
           service_id: string
           service_type: Database["public"]["Enums"]["service_type"]
@@ -136,6 +140,8 @@ export type Database = {
           guests?: number | null
           id?: string
           notes?: string | null
+          payment_checkout_url?: string | null
+          payment_reference?: string | null
           provider_id?: string
           service_id?: string
           service_type?: Database["public"]["Enums"]["service_type"]

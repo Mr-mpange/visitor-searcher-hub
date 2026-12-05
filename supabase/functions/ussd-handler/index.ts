@@ -13,6 +13,14 @@ type Listing = {
   provider?: { business_phone?: string | null; business_email?: string | null } | null;
 };
 
+type SnippeSessionResponse = {
+  data?: {
+    checkout_url?: string;
+    payment_link_url?: string;
+    reference?: string;
+  };
+};
+
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -153,39 +161,110 @@ serve(async (req) => {
 
     if (parts.length <= quantityIndex + 1) {
       const dateLabel = kind === "accommodation" ? `Check-in ${date}` : kind === "ride" ? `Start ${date}` : `Event date ${date}`;
-      return reply(`CON ${listing.title}\n${dateLabel}\n${quantity} ${unit}\nTotal TSh ${total}\n1. Send booking request\n0. Cancel`);
+      return reply(`CON ${listing.title}\n${dateLabel}\n${quantity} ${unit}\nTotal TSh ${total}\n1. Continue to payment\n0. Cancel`);
     }
     const decisionIndex = parts.findIndex((part, index) => index > quantityIndex && ["0", "1"].includes(part));
     if (decisionIndex < 0) return reply("CON Reply 1 to send the request or 0 to cancel.");
     if (parts[decisionIndex] === "0") return reply("END Booking request cancelled.");
 
     const { data: existingBooking, error: existingBookingError } = await supabase.from("bookings")
-      .select("id")
+      .select("id,status,payment_checkout_url")
       .eq("ussd_session_id", sessionId)
       .maybeSingle();
     if (existingBookingError) throw existingBookingError;
-    if (existingBooking) return reply(`END Your request is already recorded. Ref ${existingBooking.id.slice(0, 8)}.`);
+    if (existingBooking?.status === "confirmed") return reply(`END Payment received. Your booking is confirmed. Ref ${existingBooking.id.slice(0, 8)}.`);
+    if (existingBooking?.status === "cancelled") return reply("END This booking request was cancelled. Please start again.");
 
     const notes = kind === "event_hall" ? `USSD request; duration: ${quantity} hours` : "USSD booking request";
-    const booking = {
-      user_id: null,
-      provider_id: listing.provider_id,
-      service_type: kind,
-      service_id: listing.id,
-      check_in: kind === "accommodation" ? date : null,
-      check_out: kind === "accommodation" ? endDate : null,
-      start_date: kind === "ride" || kind === "event_hall" ? date : null,
-      end_date: kind === "ride" ? endDate : kind === "event_hall" ? date : null,
-      guests: 1,
-      total_amount: total,
-      status: "pending",
-      notes,
-      customer_phone: phoneNumber,
-      booking_source: "ussd",
-      ussd_session_id: sessionId,
-    };
-    const { data: savedBooking, error: bookingError } = await supabase.from("bookings").insert(booking).select("id").single();
-    if (bookingError) throw bookingError;
+    let bookingId = existingBooking?.id;
+    if (!bookingId) {
+      bookingId = crypto.randomUUID();
+      const booking = {
+        id: bookingId,
+        user_id: null,
+        provider_id: listing.provider_id,
+        service_type: kind,
+        service_id: listing.id,
+        check_in: kind === "accommodation" ? date : null,
+        check_out: kind === "accommodation" ? endDate : null,
+        start_date: kind === "ride" || kind === "event_hall" ? date : null,
+        end_date: kind === "ride" ? endDate : kind === "event_hall" ? date : null,
+        guests: 1,
+        total_amount: total,
+        status: "pending",
+        notes,
+        customer_phone: phoneNumber,
+        booking_source: "ussd",
+        ussd_session_id: sessionId,
+      };
+      const { error: bookingError } = await supabase.from("bookings").insert(booking);
+      if (bookingError) throw bookingError;
+    }
+
+    let checkoutUrl = existingBooking?.payment_checkout_url || "";
+    let paymentReference: string | null = null;
+    if (!checkoutUrl) {
+      const snippeApiKey = Deno.env.get("SNIPPE_API_KEY");
+      if (!snippeApiKey) {
+        await supabase.from("bookings").update({ status: "cancelled" }).eq("id", bookingId);
+        return reply("END Online payment is unavailable right now. Please try again later.");
+      }
+
+      let paymentData: SnippeSessionResponse = {};
+      let paymentOk = false;
+      try {
+        const paymentResponse = await fetch("https://api.snippe.sh/api/v1/sessions", {
+          method: "POST",
+          headers: {
+            "Authorization": `Bearer ${snippeApiKey}`,
+            "Content-Type": "application/json",
+            "Idempotency-Key": bookingId,
+          },
+          body: JSON.stringify({
+            amount: Math.round(total),
+            currency: "TZS",
+            allowed_methods: ["mobile_money"],
+            customer: { phone: phoneNumber },
+            webhook_url: `${supabaseUrl}/functions/v1/snippe-webhook`,
+            description: `SafariStay booking: ${listing.title}`,
+            metadata: {
+              booking_id: bookingId,
+              service_type: kind,
+              service_name: listing.title,
+            },
+            expires_in: 3600,
+            line_items: [{ name: listing.title, quantity, unit_price: Math.round(rate) }],
+            display: {
+              show_line_items: true,
+              show_description: true,
+              theme: "light",
+              success_message: "Payment received. Your booking is confirmed.",
+              button_text: "Pay Now",
+            },
+          }),
+        });
+        paymentData = await paymentResponse.json() as SnippeSessionResponse;
+        paymentOk = paymentResponse.ok;
+      } catch (paymentError) {
+        console.error("USSD Snippe request failed:", paymentError);
+        await supabase.from("bookings").update({ status: "cancelled" }).eq("id", bookingId);
+        return reply("END We could not create a payment link. Please try again later.");
+      }
+      checkoutUrl = paymentData.data?.payment_link_url || paymentData.data?.checkout_url || "";
+      paymentReference = paymentData.data?.reference || null;
+      if (!paymentOk || !checkoutUrl) {
+        console.error("USSD Snippe session creation failed:", paymentData);
+        await supabase.from("bookings").update({ status: "cancelled" }).eq("id", bookingId);
+        return reply("END We could not create a payment link. Please try again later.");
+      }
+
+      const { error: paymentSaveError } = await supabase.from("bookings")
+        .update({ payment_checkout_url: checkoutUrl, payment_reference: paymentReference })
+        .eq("id", bookingId);
+      if (paymentSaveError) {
+        console.error("Could not save USSD payment details:", paymentSaveError);
+      }
+    }
 
     const provider = listing.provider;
     let smsAccepted = false;
@@ -207,7 +286,8 @@ serve(async (req) => {
           hours: kind === "event_hall" ? quantity : undefined,
           totalAmount: total,
           bookingStatus: "pending",
-          bookingId: savedBooking.id,
+          bookingId,
+          checkoutUrl,
           language: phoneNumber.startsWith("+255") ? "sw" : "en",
         }),
       });
@@ -221,7 +301,7 @@ serve(async (req) => {
       console.error("USSD booking notification failed:", notificationError);
     }
 
-    return reply(`END Request received. Ref ${savedBooking.id.slice(0, 8)}. It is pending provider confirmation.${smsAccepted ? ` An SMS update is queued for ${phoneNumber}.` : " Please keep this reference; SMS is unavailable right now."}`);
+    return reply(`END Request received. Ref ${bookingId.slice(0, 8)}.${smsAccepted ? ` Payment link sent by SMS to ${phoneNumber}. Complete payment to confirm your booking.` : ` SMS could not be sent. Pay here: ${checkoutUrl}`}`);
   } catch (error) {
     console.error("USSD booking error:", error);
     return reply("END We could not process that request. Please try again later.", 500);

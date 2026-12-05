@@ -47,7 +47,7 @@ serve(async (req) => {
       providerName
     } = body;
 
-    if (!totalAmount || !serviceName) {
+    if (!Number.isFinite(Number(totalAmount)) || Number(totalAmount) < 500 || !serviceName) {
       return new Response(JSON.stringify({ error: 'Missing required fields' }), { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
     }
 
@@ -73,13 +73,13 @@ serve(async (req) => {
       body: JSON.stringify({
         amount: Math.round(totalAmount),
         currency,
-        allowed_methods: ['mobile_money', 'card', 'qr'],
+        allowed_methods: ['mobile_money'],
         customer: {
-          name: customerName || '',
-          phone: customerPhone || '',
-          email: customerEmail || '',
+          ...(customerName ? { name: customerName } : {}),
+          ...(customerPhone ? { phone: customerPhone } : {}),
+          ...(customerEmail ? { email: customerEmail } : {}),
         },
-        redirect_url: `${body.redirectUrl || ''}`,
+        ...(body.redirectUrl ? { redirect_url: body.redirectUrl } : {}),
         webhook_url: webhookUrl,
         description: `Booking: ${serviceName}`,
         metadata,
@@ -87,7 +87,7 @@ serve(async (req) => {
         line_items: [{
           name: serviceName,
           quantity: 1,
-          amount: Math.round(totalAmount),
+          unit_price: Math.round(totalAmount),
         }],
         display: {
           show_line_items: true,
