@@ -84,6 +84,28 @@ export function validISODate(value: unknown): value is string {
   return !Number.isNaN(d.valueOf()) && d.toISOString().slice(0, 10) === value;
 }
 
+export type StayFollowup = { checkoutDay: number | null; duration: number | null; durationUnit: "days" | "nights" | null; guests: number | null };
+
+export function parseStayFollowup(text: string): StayFollowup {
+  const numberWords: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, mmoja: 1, wawili: 2, watatu: 3, wanne: 4, watano: 5, moja: 1, mbili: 2 };
+  const durationMatch = text.match(/\b(?:stay(?:ing)?(?:\s+for)?|for|after)\s+(\d+|one|two|three|four|five|moja|mbili|mmoja|wawili|watatu|wanne|watano)\s+(days?|nights?|siku)\b/i)
+    || text.match(/\b(\d+|one|two|three|four|five|moja|mbili|mmoja|wawili|watatu|wanne|watano)\s+(days?|nights?|siku)\b/i);
+  const durationToken = durationMatch?.[1]?.toLowerCase();
+  const duration = durationToken ? Number(durationToken) || numberWords[durationToken] || null : null;
+  const durationUnit = durationMatch?.[2]?.toLowerCase().startsWith("night") ? "nights" : durationMatch ? "days" : null;
+  const guestMatch = text.match(/\b(?:just\s+)?(\d+|one|two|three|four|five|mmoja|wawili|watatu|wanne|watano)\s*(?:guest|people|persons?|adults?|wageni|watu)\b/i);
+  const guestToken = guestMatch?.[1]?.toLowerCase();
+  const guests = guestToken ? Number(guestToken) || numberWords[guestToken] || null : null;
+  const explicitCheckoutMatch = text.match(/\b(?:check[ -]?out|leaving|leave|until)\s+(?:on\s+)?(\d{1,2})(?:st|nd|rd|th)?\b/i);
+  const firstNumber = text.match(/^\s*(\d{1,2})(?:st|nd|rd|th)?\b/i);
+  const firstNumberToken = firstNumber?.[1];
+  const isDurationNumber = Boolean(durationMatch && firstNumberToken === durationMatch[1]);
+  const isGuestNumber = Boolean(guestMatch && firstNumberToken === guestMatch[1]);
+  const checkoutMatch = explicitCheckoutMatch || (isDurationNumber || isGuestNumber ? null : firstNumber);
+  const checkoutDay = checkoutMatch ? Number(checkoutMatch[1]) : null;
+  return { checkoutDay: checkoutDay && checkoutDay >= 1 && checkoutDay <= 31 ? checkoutDay : null, duration: duration && duration >= 1 && duration <= 30 ? duration : null, durationUnit, guests: guests && guests >= 1 && guests <= 30 ? guests : null };
+}
+
 export function constantTimeHexEqual(expected: string, received: string): boolean {
   const left = expected.toLowerCase();
   const right = received.toLowerCase().replace(/^sha256=/, "");

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canFallbackToGemini, constantTimeHexEqual, explicitlyConfirmed, extractGhalaInbound, formatProviderFailure, geminiFunctionResponseTurn, includesCalendarDate, isPaymentClaim, normalizePhone, selectAssistantProvider, validISODate, verifyGhalaSignature } from "../../supabase/functions/_shared/logic";
+import { canFallbackToGemini, constantTimeHexEqual, explicitlyConfirmed, extractGhalaInbound, formatProviderFailure, geminiFunctionResponseTurn, includesCalendarDate, isPaymentClaim, normalizePhone, parseStayFollowup, selectAssistantProvider, validISODate, verifyGhalaSignature } from "../../supabase/functions/_shared/logic";
 import { normalizeDeliveryStatus, resolveAfricaTalkingConfig, safePhoneSuffix } from "../../supabase/functions/_shared/africastalking";
 
 describe("booking assistant input validation", () => {
@@ -84,6 +84,12 @@ describe("booking assistant input validation", () => {
     expect(validISODate("2026-12-13")).toBe(true);
     expect(validISODate("2026-02-30")).toBe(false);
     expect(validISODate("next Saturday")).toBe(false);
+  });
+
+  it("parses mixed checkout-date and stay-length follow-ups", () => {
+    expect(parseStayFollowup("27 and i will stay for 3 days")).toEqual({ checkoutDay: 27, duration: 3, durationUnit: "days", guests: null });
+    expect(parseStayFollowup("checkout after 2 days and just 1 guest")).toEqual({ checkoutDay: null, duration: 2, durationUnit: "days", guests: 1 });
+    expect(parseStayFollowup("3 days")).toEqual({ checkoutDay: null, duration: 3, durationUnit: "days", guests: null });
   });
 
   it("compares Ghala signatures as exact hex values", () => {
