@@ -453,6 +453,8 @@ export async function processGuestMessage(channel: Channel, rawPhone: string, te
     reply = verb === "HELP" || verb === "MENU" || verb === "START"
       ? "SafariStay: Karibu! Tuma unachotafuta kwa Kiswahili au English. Mfano: chumba Dar Jumamosi hadi Jumapili, watu 2, bajeti TSh 120,000. Tuma STATUS kuangalia nafasi au PAY kupata kiungo cha malipo."
       : await bookingCommand(supabase, phone, verb as "STATUS" | "PAY", reference);
+  } else if (/^(hi|hello|hey|habari|hujambo|mambo|jambo|shikamoo)[!.?\s]*$/i.test(text.trim())) {
+    reply = "Hello! Karibu SafariStay. I can help you find accommodation, rides, or event venues in Tanzania. Tell me your destination and dates in English or Kiswahili.";
   } else if (isPaymentClaim(text)) {
     // A claim or screenshot can only trigger a server-side status check. It can
     // never alter the reservation's paid/confirmed state.
