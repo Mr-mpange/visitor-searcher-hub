@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { Resend } from "npm:resend@2.0.0";
 import { resolveAfricaTalkingConfig, safePhoneSuffix, sendAfricaTalkingSms } from "../_shared/africastalking.ts";
+import { formatPendingBookingSms } from "../_shared/logic.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -108,14 +109,11 @@ serve(async (req) => {
 
     smsMessage = smsTemplates[type]?.[lang] || smsTemplates[type]?.en || '';
     if (body.bookingStatus === 'pending') {
-      const reference = body.bookingId ? ` Ref: ${body.bookingId.slice(0, 8)}.` : '';
       smsMessage = body.checkoutUrl
-        ? lang === 'sw'
-          ? `SafariStay: Lipa TSh ${totalAmount} kwa ${serviceName}.${reference} Kiungo cha malipo: ${body.checkoutUrl} Malipo yakikamilika, nafasi itathibitishwa.`
-          : `SafariStay: Pay TSh ${totalAmount} for ${serviceName}.${reference} Checkout: ${body.checkoutUrl} Your booking is confirmed after payment.`
+        ? formatPendingBookingSms(lang, totalAmount, serviceName, body.bookingId, body.checkoutUrl)
         : lang === 'sw'
-          ? `SafariStay: Tumepokea ombi lako la ${serviceName}.${reference} Bado linasubiri uthibitisho wa mtoa huduma. Jumla: TSh ${totalAmount}. Tutakutumia taarifa kwa SMS.`
-          : `SafariStay: We received your request for ${serviceName}.${reference} It is pending provider confirmation. Total: TSh ${totalAmount}. We will text you with an update.`;
+          ? `SafariStay: Ombi la ${serviceName} limepokelewa. Ref ${body.bookingId?.slice(0, 8) || 'pending'}. Jumla TSh ${Math.round(Number(totalAmount)).toLocaleString('en-US')}.`
+          : `SafariStay: Request received for ${serviceName}. Ref ${body.bookingId?.slice(0, 8) || 'pending'}. Total TSh ${Math.round(Number(totalAmount)).toLocaleString('en-US')}.`;
     }
     
     switch (type) {

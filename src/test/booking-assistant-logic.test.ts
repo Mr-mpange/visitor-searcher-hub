@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canFallbackToGemini, constantTimeHexEqual, explicitlyConfirmed, extractGhalaInbound, formatProviderFailure, geminiFunctionResponseTurn, includesCalendarDate, isPaymentClaim, normalizePhone, parseStayFollowup, selectAssistantProvider, validISODate, verifyGhalaSignature } from "../../supabase/functions/_shared/logic";
+import { canFallbackToGemini, constantTimeHexEqual, explicitlyConfirmed, extractGhalaInbound, formatPendingBookingSms, formatProviderFailure, geminiFunctionResponseTurn, includesCalendarDate, isPaymentClaim, normalizePhone, parseStayFollowup, selectAssistantProvider, validISODate, verifyGhalaSignature } from "../../supabase/functions/_shared/logic";
 import { normalizeDeliveryStatus, resolveAfricaTalkingConfig, safePhoneSuffix } from "../../supabase/functions/_shared/africastalking";
 
 describe("booking assistant input validation", () => {
@@ -90,6 +90,13 @@ describe("booking assistant input validation", () => {
     expect(parseStayFollowup("27 and i will stay for 3 days")).toEqual({ checkoutDay: 27, duration: 3, durationUnit: "days", guests: null });
     expect(parseStayFollowup("checkout after 2 days and just 1 guest")).toEqual({ checkoutDay: null, duration: 2, durationUnit: "days", guests: 1 });
     expect(parseStayFollowup("3 days")).toEqual({ checkoutDay: null, duration: 3, durationUnit: "days", guests: null });
+  });
+
+  it("formats concise bilingual checkout SMS with the payment link intact", () => {
+    const sw = formatPendingBookingSms("sw", 340000, "Arusha Garden Lodge", "8c114cda-1234", "https://snippe.me/p/checkout");
+    expect(sw).toBe("SafariStay: Lipa TSh 340,000, Arusha Garden Lodge. Ref 8c114cda. Lipa: https://snippe.me/p/checkout. Tutathibitisha baada ya malipo.");
+    expect(sw.length).toBeLessThan(160);
+    expect(formatPendingBookingSms("en", 340000, "Arusha Garden Lodge", "8c114cda-1234", "https://snippe.me/p/checkout")).toContain("Pay: https://snippe.me/p/checkout");
   });
 
   it("compares Ghala signatures as exact hex values", () => {

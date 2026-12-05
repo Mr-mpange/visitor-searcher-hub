@@ -106,6 +106,14 @@ export function parseStayFollowup(text: string): StayFollowup {
   return { checkoutDay: checkoutDay && checkoutDay >= 1 && checkoutDay <= 31 ? checkoutDay : null, duration: duration && duration >= 1 && duration <= 30 ? duration : null, durationUnit, guests: guests && guests >= 1 && guests <= 30 ? guests : null };
 }
 
+export function formatPendingBookingSms(language: "en" | "sw", amount: number, serviceName: string, bookingId: string | undefined, checkoutUrl: string): string {
+  const price = `TSh ${Math.round(Number(amount) || 0).toLocaleString("en-US")}`;
+  const reference = bookingId ? ` Ref ${bookingId.slice(0, 8)}.` : "";
+  return language === "sw"
+    ? `SafariStay: Lipa ${price}, ${serviceName}.${reference} Lipa: ${checkoutUrl}. Tutathibitisha baada ya malipo.`
+    : `SafariStay: Pay ${price}, ${serviceName}.${reference} Pay: ${checkoutUrl}. Booking confirms after payment.`;
+}
+
 export function constantTimeHexEqual(expected: string, received: string): boolean {
   const left = expected.toLowerCase();
   const right = received.toLowerCase().replace(/^sha256=/, "");
