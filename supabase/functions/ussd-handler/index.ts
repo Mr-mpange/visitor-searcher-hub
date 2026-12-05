@@ -207,6 +207,21 @@ serve(async (req) => {
     if (existingBooking?.status === "confirmed") return reply(`END Payment received. Your booking is confirmed. Ref ${existingBooking.id.slice(0, 8)}.`);
     if (existingBooking?.status === "cancelled") return reply("END This booking request was cancelled. Please start again.");
 
+    const confirmed = await supabase.from("bookings")
+      .select("id,customer_phone,check_in,check_out,start_date,end_date")
+      .eq("service_id", listing.id)
+      .eq("status", "confirmed")
+      .order("created_at", { ascending: false })
+      .limit(50);
+    if (confirmed.error) throw confirmed.error;
+    const ownConfirmedBooking = (confirmed.data || []).find((booking) => {
+      if (normalizePhone(booking.customer_phone || "") !== normalizePhone(phoneNumber)) return false;
+      return kind === "accommodation"
+        ? Boolean(booking.check_in && booking.check_out && booking.check_in < endDate && booking.check_out > date)
+        : Boolean(booking.start_date && booking.end_date && booking.start_date <= endDate && booking.end_date >= date);
+    });
+    if (ownConfirmedBooking) return reply(`END You already have a confirmed booking for these dates. Ref ${ownConfirmedBooking.id.slice(0, 8)}. Send STATUS by SMS for details.`);
+
     const notes = kind === "event_hall" ? `USSD request; duration: ${quantity} hours` : "USSD booking request";
     let bookingId = existingBooking?.id;
     if (!bookingId) {
