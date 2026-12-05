@@ -568,8 +568,8 @@ async function continueAccommodationSearchFromReply(
     reply = `Available ${checkIn} to ${checkOut} for ${guests} guest${guests === 1 ? "" : "s"}:\n${rows.join("\n")}\nReply with an option number to continue.`;
   }
   const savedHistory = [...history, { role: "user", content: text }, { role: "assistant", content: reply }].slice(-12);
-  const savedState = { ...priorState, request, options: options.slice(0, 5), selected: undefined, quote: undefined, awaiting_confirmation: false };
-  const { error: saveError } = await supabase.from("booking_assistant_conversations").upsert({ customer_phone: phone, channel, state: savedState, history: savedHistory, last_inbound_at: new Date().toISOString(), updated_at: new Date().toISOString() }, { onConflict: "customer_phone,channel" });
+  const updatedState = { ...priorState, request, options: options.slice(0, 5), selected: undefined, quote: undefined, awaiting_confirmation: false };
+  const { error: saveError } = await supabase.from("booking_assistant_conversations").upsert({ customer_phone: phone, channel, state: updatedState, history: savedHistory, last_inbound_at: new Date().toISOString(), updated_at: new Date().toISOString() }, { onConflict: "customer_phone,channel" });
   if (saveError) throw saveError;
   return reply;
 }
