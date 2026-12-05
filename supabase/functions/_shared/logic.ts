@@ -6,6 +6,18 @@ export function normalizePhone(value: string): string {
   return `+${digits}`;
 }
 
+export type AssistantProvider = "openai" | "gemini" | "none";
+
+export function selectAssistantProvider(openAiConfigured: boolean, geminiConfigured: boolean): AssistantProvider {
+  if (openAiConfigured) return "openai";
+  if (geminiConfigured) return "gemini";
+  return "none";
+}
+
+export function canFallbackToGemini(round: number, hasExecutedTools: boolean, geminiConfigured: boolean): boolean {
+  return round === 0 && !hasExecutedTools && geminiConfigured;
+}
+
 export function explicitlyConfirmed(message: string): boolean {
   const normalized = message.trim().toLowerCase().replace(/[.!]+$/g, "");
   if (/\b(if|but|unless|maybe|not yet|sijui|labda|baadaye)\b/.test(normalized)) return false;

@@ -1,5 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { explicitlyConfirmed, includesCalendarDate, isPaymentClaim, normalizePhone, validISODate } from "./logic.ts";
+import { canFallbackToGemini, explicitlyConfirmed, includesCalendarDate, isPaymentClaim, normalizePhone, selectAssistantProvider, validISODate } from "./logic.ts";
 
 export type Channel = "whatsapp" | "sms";
 type ServiceType = "accommodation" | "ride" | "event_hall";
@@ -32,6 +32,25 @@ function fillTemplateMarkers(value: unknown, message: string, phone: string): un
   if (Array.isArray(value)) return value.map((item) => fillTemplateMarkers(item, message, phone));
   if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, fillTemplateMarkers(item, message, phone)]));
   return value;
+}
+
+function geminiSafeSchema(schema: Record<string, unknown>): Record<string, unknown> {
+  const output: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(schema)) {
+    if (["additionalProperties", "minLength", "maxLength"].includes(key) || (key === "required" && Array.isArray(value) && value.length === 0)) continue;
+    if (value && typeof value === "object" && !Array.isArray(value)) output[key] = geminiSafeSchema(value as Record<string, unknown>);
+    else if (Array.isArray(value)) output[key] = value.map((item) => item && typeof item === "object" && !Array.isArray(item) ? geminiSafeSchema(item as Record<string, unknown>) : item);
+    else output[key] = value;
+  }
+  return output;
+}
+
+function geminiFunctionDeclarations() {
+  return functionTools.map((tool) => ({
+    name: tool.name,
+    description: tool.description,
+    parameters: geminiSafeSchema(tool.parameters),
+  }));
 }
 
 export function createAdminClient() {
@@ -255,34 +274,94 @@ export async function generateAssistantReply(supabase: ReturnType<typeof createA
   const system = `You are SafariStay's bilingual English/Kiswahili booking assistant for Tanzania. Reply in the guest's language; understand mixed English/Swahili. Today in Africa/Dar_es_Salaam is ${now}. Be concise, warm, and SMS-friendly. Never invent listing facts, policies, availability, booking IDs, payment status, links, or prices. Use tools for live facts. Collect service, city, dates, guest count, and budget if provided; ask clear follow-up questions for missing required fields. Convert relative dates to YYYY-MM-DD in the stated Tanzania timezone. For weekday-only/relative dates, propose exact calendar dates and ask the guest to confirm before searching; if ambiguous, ask which dates and never guess. Use confirm_trip_dates only for their clear date confirmation. For accommodation, check-in/check-out and guests are required. Select by option number when the guest says 'the second room' or equivalent. Use update_trip to save new details, and search_options after dates and guests are known and confirmed. Answer inclusions only from returned amenities/data; if missing, say the listing does not specify and offer a staff handoff. After selection, use prepare_quote and present title, local dates, guests, total TSh, and recorded amenities/terms, then request explicit confirmation. Only invoke confirm_booking on a clear affirmative reply to the currently stored quote; backend enforces this. Never state paid/confirmed until booking_status shows verified state. If user claims payment or sends a screenshot, check status using the tool. Never cancel/change/refund directly; use ask_staff unless a supported policy/tool exists. Do not expose internal tool names or secrets.`;
   const input: Record<string, unknown>[] = [...history.map((item) => ({ type: "message", role: item.role, content: [{ type: item.role === "assistant" ? "output_text" : "input_text", text: String(item.content || "") }] })), { type: "message", role: "user", content: [{ type: "input_text", text: userText }] }];
   const openAiKey = Deno.env.get("OPENAI_API_KEY");
-  if (!openAiKey) return "SafariStay: Msaada wa AI haujapangwa bado. Tuma HELP, STATUS, au PAY / AI is not configured yet. You can still text HELP, STATUS, or PAY.";
+  const geminiKey = Deno.env.get("GEMINI_API_KEY");
+  const initialProvider = selectAssistantProvider(Boolean(openAiKey), Boolean(geminiKey));
+  if (initialProvider === "none") return "SafariStay: Msaada wa AI haujapangwa bado. Tuma HELP, STATUS, au PAY / AI is not configured yet. You can still text HELP, STATUS, or PAY.";
   const model = Deno.env.get("OPENAI_MODEL") || "gpt-4.1-mini";
 
-  for (let round = 0; round < 5; round++) {
-    const response = await fetch("https://api.openai.com/v1/responses", { method: "POST", headers: { Authorization: `Bearer ${openAiKey}`, "Content-Type": "application/json" }, body: JSON.stringify({ model, instructions: system, input, tools: functionTools, tool_choice: "auto", store: false }) });
-    if (!response.ok) throw new Error(`AI request failed with status ${response.status}`);
-    const payload = await response.json();
-    const output = Array.isArray(payload?.output) ? payload.output : [];
-    const toolCalls = output.filter((item: Record<string, unknown>) => item.type === "function_call");
-    if (!output.length) throw new Error("AI response is missing output");
-    input.push(...output);
-    if (!toolCalls.length) {
-      const reply = output.filter((item: Record<string, unknown>) => item.type === "message").flatMap((item: Record<string, unknown>) => Array.isArray(item.content) ? item.content : []).filter((item: Record<string, unknown>) => item.type === "output_text").map((item: Record<string, unknown>) => String(item.text || "")).join("\n").trim().slice(0, channel === "sms" ? 1200 : 4000) || "Samahani, sijaelewa. / Sorry, I didn’t understand. Please tell me your travel dates and destination.";
-      const clippedHistory = [...history, { role: "user", content: userText }, { role: "assistant", content: reply.replace(/https?:\/\/\S+/g, "[checkout link sent]") }].slice(-12);
+  async function finish(replyText: string): Promise<string> {
+    const reply = replyText.trim().slice(0, channel === "sms" ? 1200 : 4000) || "Samahani, sijaelewa. / Sorry, I didn’t understand. Please tell me your travel dates and destination.";
+    const clippedHistory = [...history, { role: "user", content: userText }, { role: "assistant", content: reply.replace(/https?:\/\/\S+/g, "[checkout link sent]") }].slice(-12);
     const savedState = { ...state };
     delete savedState.recent_context;
     const { error } = await supabase.from("booking_assistant_conversations").upsert({ customer_phone: phone, channel, state: savedState, history: clippedHistory, last_inbound_at: new Date().toISOString(), updated_at: new Date().toISOString() }, { onConflict: "customer_phone,channel" });
-      if (error) throw error;
-      return reply;
-    }
-    for (const call of toolCalls) {
-      let args: Record<string, unknown> = {};
-      try { args = JSON.parse(String(call.arguments || "{}")); } catch { /* tool receives empty validated input */ }
-      const result = await runTool(supabase, phone, channel, userText, String(call.name || ""), args, state);
-      input.push({ type: "function_call_output", call_id: String(call.call_id), output: JSON.stringify(result) });
-    }
+    if (error) throw error;
+    return reply;
   }
-  throw new Error("AI exceeded tool-call limit");
+
+  let useGemini = initialProvider === "gemini";
+  let executedTools = false;
+  if (openAiKey) {
+    for (let round = 0; round < 5; round++) {
+      let payload: Record<string, unknown>;
+      try {
+        const response = await fetch("https://api.openai.com/v1/responses", { method: "POST", headers: { Authorization: `Bearer ${openAiKey}`, "Content-Type": "application/json" }, body: JSON.stringify({ model, instructions: system, input, tools: functionTools, tool_choice: "auto", store: false }) });
+        if (!response.ok) throw new Error(`OpenAI request failed with status ${response.status}`);
+        payload = await response.json();
+      } catch (error) {
+        if (canFallbackToGemini(round, executedTools, Boolean(geminiKey))) {
+          console.error("OpenAI unavailable; using Gemini fallback", { code: error instanceof Error ? error.message.slice(0, 80) : "provider_error" });
+          useGemini = true;
+          break;
+        }
+        throw error;
+      }
+      const output = Array.isArray(payload.output) ? payload.output as Record<string, unknown>[] : [];
+      const toolCalls = output.filter((item) => item.type === "function_call");
+      if (!output.length) {
+        if (round === 0 && geminiKey) { useGemini = true; break; }
+        throw new Error("AI response is missing output");
+      }
+      input.push(...output);
+      if (!toolCalls.length) {
+        return await finish(output.filter((item) => item.type === "message").flatMap((item) => Array.isArray(item.content) ? item.content : []).filter((item: Record<string, unknown>) => item.type === "output_text").map((item: Record<string, unknown>) => String(item.text || "")).join("\n"));
+      }
+      for (const call of toolCalls) {
+        let args: Record<string, unknown> = {};
+        try { args = JSON.parse(String(call.arguments || "{}")); } catch { /* tool receives empty validated input */ }
+        executedTools = true;
+        const result = await runTool(supabase, phone, channel, userText, String(call.name || ""), args, state);
+        input.push({ type: "function_call_output", call_id: String(call.call_id), output: JSON.stringify(result) });
+      }
+    }
+    if (!useGemini) throw new Error("OpenAI exceeded tool-call limit");
+  }
+
+  const geminiModel = (Deno.env.get("GEMINI_MODEL") || "gemini-3.8-flash").replace(/^models\//, "");
+  const geminiContents: Record<string, unknown>[] = [
+    ...history.map((item) => ({ role: item.role === "assistant" ? "model" : "user", parts: [{ text: String(item.content || "") }] })),
+    { role: "user", parts: [{ text: userText }] },
+  ];
+  for (let round = 0; round < 5; round++) {
+    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent`, {
+      method: "POST",
+      headers: { "x-goog-api-key": geminiKey!, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: system }] },
+        contents: geminiContents,
+        tools: [{ functionDeclarations: geminiFunctionDeclarations() }],
+        toolConfig: { functionCallingConfig: { mode: "AUTO" } },
+      }),
+    });
+    if (!response.ok) throw new Error(`Gemini request failed with status ${response.status}`);
+    const payload = await response.json();
+    const candidate = payload?.candidates?.[0]?.content;
+    if (!candidate || !Array.isArray(candidate.parts)) throw new Error("Gemini response is missing content");
+    const functionCalls = candidate.parts.filter((part: Record<string, unknown>) => part.functionCall && typeof part.functionCall === "object");
+    if (!functionCalls.length) {
+      return await finish(candidate.parts.filter((part: Record<string, unknown>) => typeof part.text === "string").map((part: Record<string, unknown>) => String(part.text)).join("\n"));
+    }
+    geminiContents.push(candidate);
+    const functionResponses: Record<string, unknown>[] = [];
+    for (const part of functionCalls) {
+      const call = part.functionCall as Record<string, unknown>;
+      const args = call.args && typeof call.args === "object" ? call.args as Record<string, unknown> : {};
+      const result = await runTool(supabase, phone, channel, userText, String(call.name || ""), args, state);
+      functionResponses.push({ functionResponse: { name: String(call.name || ""), response: result } });
+    }
+    geminiContents.push({ role: "function", parts: functionResponses });
+  }
+  throw new Error("Gemini exceeded tool-call limit");
 }
 
 export async function sendReply(channel: Channel, phone: string, message: string, idempotencyKey: string, linkId?: string): Promise<void> {

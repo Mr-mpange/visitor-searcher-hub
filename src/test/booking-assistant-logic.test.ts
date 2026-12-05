@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { constantTimeHexEqual, explicitlyConfirmed, includesCalendarDate, isPaymentClaim, normalizePhone, validISODate, verifyGhalaSignature } from "../../supabase/functions/_shared/logic";
+import { canFallbackToGemini, constantTimeHexEqual, explicitlyConfirmed, includesCalendarDate, isPaymentClaim, normalizePhone, selectAssistantProvider, validISODate, verifyGhalaSignature } from "../../supabase/functions/_shared/logic";
 
 describe("booking assistant input validation", () => {
   it("normalizes Tanzanian numbers consistently across SMS and WhatsApp", () => {
@@ -21,6 +21,16 @@ describe("booking assistant input validation", () => {
     expect(isPaymentClaim("nimelipa tayari")).toBe(true);
     expect(isPaymentClaim("I sent a payment screenshot")).toBe(true);
     expect(isPaymentClaim("I will pay tomorrow")).toBe(false);
+  });
+
+  it("prefers OpenAI and uses Gemini only as a safe fallback", () => {
+    expect(selectAssistantProvider(true, true)).toBe("openai");
+    expect(selectAssistantProvider(false, true)).toBe("gemini");
+    expect(selectAssistantProvider(false, false)).toBe("none");
+    expect(canFallbackToGemini(0, false, true)).toBe(true);
+    expect(canFallbackToGemini(1, false, true)).toBe(false);
+    expect(canFallbackToGemini(0, true, true)).toBe(false);
+    expect(canFallbackToGemini(0, false, false)).toBe(false);
   });
 
   it("requires relative weekday dates to be confirmed and validates ISO dates", () => {
