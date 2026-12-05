@@ -446,11 +446,43 @@ export async function sendReply(channel: Channel, phone: string, message: string
 async function continueAccommodationSearchFromReply(
   supabase: ReturnType<typeof createAdminClient>, phone: string, channel: Channel, text: string,
 ): Promise<string | null> {
-  if (!/\b(check.?out|after|guest|person|people|mgeni|wageni)\b/i.test(text)) return null;
   const { data: conversation, error } = await supabase.from("booking_assistant_conversations")
     .select("state,history").eq("customer_phone", phone).eq("channel", channel).maybeSingle();
   if (error) throw error;
   const history = Array.isArray(conversation?.history) ? conversation.history as { role?: string; content?: string }[] : [];
+  const savedState = (conversation?.state || {}) as Context & { awaiting_checkout_clarification?: boolean; awaiting_guest_count?: boolean };
+  if (savedState.awaiting_guest_count && savedState.request?.check_in && savedState.request?.check_out) {
+    const count = text.match(/\b(\d{1,2}|one|two|three|four|five|mmoja|wawili|watatu|wanne|watano)\b/i)?.[1]?.toLowerCase();
+    const numbers: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, mmoja: 1, wawili: 2, watatu: 3, wanne: 4, watano: 5 };
+    const guests = count ? Number(count) || numbers[count] || 0 : 0;
+    if (guests < 1 || guests > 30) return "How many guests will stay? Please reply with a number, for example 1 guest.";
+    const request = { ...savedState.request, guests, dates_confirmed: true };
+    const options = await getListings(supabase, request);
+    const nights = Math.max(1, (Date.parse(`${request.check_out}T00:00:00Z`) - Date.parse(`${request.check_in}T00:00:00Z`)) / 86400000);
+    const reply = options.length
+      ? `Available ${request.check_in} to ${request.check_out} for ${guests} guest${guests === 1 ? "" : "s"}:\n${options.slice(0, 3).map((option, index) => `${index + 1}. ${option.title}, ${option.city} — TSh ${Math.round(Number(option.price_per_night || 0) * nights).toLocaleString("en-US")} total`).join("\n")}\nReply with an option number to continue.`
+      : `No accommodation is available ${request.check_in} to ${request.check_out} for ${guests} guest${guests === 1 ? "" : "s"}. Would you like different dates or a city?`;
+    const nextState = { ...savedState, request, options: options.slice(0, 5), awaiting_guest_count: false, awaiting_checkout_clarification: false, selected: undefined, quote: undefined, awaiting_confirmation: false };
+    const { error: saveError } = await supabase.from("booking_assistant_conversations").upsert({ customer_phone: phone, channel, state: nextState, history: [...history, { role: "user", content: text }, { role: "assistant", content: reply }].slice(-12), last_inbound_at: new Date().toISOString(), updated_at: new Date().toISOString() }, { onConflict: "customer_phone,channel" });
+    if (saveError) throw saveError;
+    return reply;
+  }
+
+  if (savedState.awaiting_checkout_clarification && savedState.request?.check_in) {
+    const checkoutDay = text.match(/\b(?:checkout\s*(?:on\s*)?)?(\d{1,2})(?:st|nd|rd|th)?\b/i)?.[1];
+    if (!checkoutDay) return "Please reply with the checkout date, for example 27 Dec, or say ‘3 days’ for a three-day stay.";
+    const checkInDate = String(savedState.request.check_in);
+    const checkout = `${checkInDate.slice(0, 7)}-${String(Number(checkoutDay)).padStart(2, "0")}`;
+    if (!validISODate(checkout) || checkout <= checkInDate) return "That checkout date is invalid. Please send a date after check-in, for example 29 Dec.";
+    const request = { ...savedState.request, check_out: checkout, dates_confirmed: true };
+    const nextState = { ...savedState, request, awaiting_checkout_clarification: false, awaiting_guest_count: true };
+    const reply = `Thanks. I have check-in ${checkInDate} and checkout ${checkout}. How many guests will stay?`;
+    const { error: saveError } = await supabase.from("booking_assistant_conversations").upsert({ customer_phone: phone, channel, state: nextState, history: [...history, { role: "user", content: text }, { role: "assistant", content: reply }].slice(-12), last_inbound_at: new Date().toISOString(), updated_at: new Date().toISOString() }, { onConflict: "customer_phone,channel" });
+    if (saveError) throw saveError;
+    return reply;
+  }
+
+  if (!/\b(check.?out|after|guest|person|people|mgeni|wageni|stay|days?|nights?)\b/i.test(text)) return null;
   const askedForDetails = history.some((item) => item.role === "assistant" && /what date will you check out, and how many guests/i.test(String(item.content || "")));
   if (!askedForDetails) return null;
 
@@ -472,11 +504,27 @@ async function continueAccommodationSearchFromReply(
   const guestToken = guestMatch?.[1]?.toLowerCase();
   const duration = durationToken ? Number(durationToken) || numberWords[durationToken] || 0 : 0;
   const guests = guestToken ? Number(guestToken) || numberWords[guestToken] || 0 : 0;
-  if (!duration || duration > 30 || !guests || guests > 30) return null;
+  if (!duration || duration > 30) return null;
 
   const checkOutDate = new Date(`${checkIn}T00:00:00Z`);
   checkOutDate.setUTCDate(checkOutDate.getUTCDate() + duration);
   const checkOut = checkOutDate.toISOString().slice(0, 10);
+  const explicitDate = text.match(/\b(?:checkout\s*(?:on\s*)?)?(\d{1,2})(?:st|nd|rd|th)?\b/i)?.[1];
+  const explicitCheckout = explicitDate ? `${checkIn.slice(0, 7)}-${String(Number(explicitDate)).padStart(2, "0")}` : null;
+  if (explicitCheckout && validISODate(explicitCheckout) && explicitCheckout > checkIn && explicitCheckout !== checkOut) {
+    const reply = `I understood check-in ${checkIn}. You mentioned checkout ${explicitCheckout} and a ${duration}-day stay, which would end on ${checkOut}. Which checkout date should I use? Also, how many guests will stay?`;
+    const state = { request: { service_type: "accommodation", check_in: checkIn }, awaiting_checkout_clarification: true, requested_duration_days: duration };
+    const { error: saveError } = await supabase.from("booking_assistant_conversations").upsert({ customer_phone: phone, channel, state, history: [...history, { role: "user", content: text }, { role: "assistant", content: reply }].slice(-12), last_inbound_at: new Date().toISOString(), updated_at: new Date().toISOString() }, { onConflict: "customer_phone,channel" });
+    if (saveError) throw saveError;
+    return reply;
+  }
+  if (!guests || guests > 30) {
+    const state = { request: { service_type: "accommodation", check_in: checkIn, check_out: checkOut, dates_confirmed: true }, awaiting_guest_count: true };
+    const reply = `I have check-in ${checkIn} and checkout ${checkOut} (${duration} nights). How many guests will stay?`;
+    const { error: saveError } = await supabase.from("booking_assistant_conversations").upsert({ customer_phone: phone, channel, state, history: [...history, { role: "user", content: text }, { role: "assistant", content: reply }].slice(-12), last_inbound_at: new Date().toISOString(), updated_at: new Date().toISOString() }, { onConflict: "customer_phone,channel" });
+    if (saveError) throw saveError;
+    return reply;
+  }
   const priorState = (conversation?.state || {}) as Context;
   const priorRequest = priorState.request || {};
   const request = { ...priorRequest, service_type: "accommodation", check_in: checkIn, check_out: checkOut, guests, dates_confirmed: true };
