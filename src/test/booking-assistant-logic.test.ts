@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canFallbackToGemini, constantTimeHexEqual, explicitlyConfirmed, extractGhalaInbound, formatPendingBookingSms, formatProviderFailure, geminiFunctionResponseTurn, includesCalendarDate, isPaymentClaim, normalizePhone, parseStayFollowup, selectAssistantProvider, validISODate, verifyGhalaSignature } from "../../supabase/functions/_shared/logic";
+import { canFallbackToGemini, constantTimeHexEqual, explicitlyConfirmed, extractGhalaInbound, formatPendingBookingSms, formatProviderFailure, geminiFunctionResponseTurn, includesCalendarDate, isPaymentClaim, normalizePhone, parseStayFollowup, resolveStayCheckout, selectAssistantProvider, validISODate, verifyGhalaSignature } from "../../supabase/functions/_shared/logic";
 import { normalizeDeliveryStatus, resolveAfricaTalkingConfig, safePhoneSuffix } from "../../supabase/functions/_shared/africastalking";
 
 describe("booking assistant input validation", () => {
@@ -87,9 +87,13 @@ describe("booking assistant input validation", () => {
   });
 
   it("parses mixed checkout-date and stay-length follow-ups", () => {
-    expect(parseStayFollowup("27 and i will stay for 3 days")).toEqual({ checkoutDay: 27, duration: 3, durationUnit: "days", guests: null });
-    expect(parseStayFollowup("checkout after 2 days and just 1 guest")).toEqual({ checkoutDay: null, duration: 2, durationUnit: "days", guests: 1 });
-    expect(parseStayFollowup("3 days")).toEqual({ checkoutDay: null, duration: 3, durationUnit: "days", guests: null });
+    expect(parseStayFollowup("27 and i will stay for 3 days")).toEqual({ checkoutDay: 27, checkoutMonth: null, checkoutYear: null, duration: 3, durationUnit: "days", guests: null });
+    expect(parseStayFollowup("checkout after 2 days and just 1 guest")).toEqual({ checkoutDay: null, checkoutMonth: null, checkoutYear: null, duration: 2, durationUnit: "days", guests: 1 });
+    expect(parseStayFollowup("3 days")).toEqual({ checkoutDay: null, checkoutMonth: null, checkoutYear: null, duration: 3, durationUnit: "days", guests: null });
+    const dateReply = parseStayFollowup("in dec of 30 and we will be 5 people");
+    expect(dateReply).toMatchObject({ checkoutDay: 30, checkoutMonth: 12, guests: 5 });
+    expect(resolveStayCheckout("2026-12-26", dateReply)).toBe("2026-12-30");
+    expect(resolveStayCheckout("2026-12-26", parseStayFollowup("Jan 2 and 2 guests"))).toBe("2027-01-02");
   });
 
   it("formats concise bilingual checkout SMS with the payment link intact", () => {

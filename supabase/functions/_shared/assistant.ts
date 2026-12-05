@@ -1,5 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { canFallbackToGemini, explicitlyConfirmed, geminiFunctionResponseTurn, includesCalendarDate, isPaymentClaim, normalizePhone, parseStayFollowup, selectAssistantProvider, validISODate } from "./logic.ts";
+import { canFallbackToGemini, explicitlyConfirmed, geminiFunctionResponseTurn, includesCalendarDate, isPaymentClaim, normalizePhone, parseStayFollowup, resolveStayCheckout, selectAssistantProvider, validISODate } from "./logic.ts";
 import { resolveAfricaTalkingConfig, safePhoneSuffix, sendAfricaTalkingSms } from "./africastalking.ts";
 
 export type Channel = "whatsapp" | "sms";
@@ -520,9 +520,7 @@ async function continueAccommodationSearchFromReply(
       const date = new Date(`${checkInDate}T00:00:00Z`);
       date.setUTCDate(date.getUTCDate() + parsed.duration);
       checkout = date.toISOString().slice(0, 10);
-    } else if (parsed.checkoutDay) {
-      checkout = `${checkInDate.slice(0, 7)}-${String(parsed.checkoutDay).padStart(2, "0")}`;
-    }
+    } else checkout = resolveStayCheckout(checkInDate, parsed);
     if (!checkout) {
       const nextState = { ...savedState, pending_guest_count: parsed.guests || savedState.pending_guest_count };
       const reply = parsed.guests
@@ -567,7 +565,7 @@ async function continueAccommodationSearchFromReply(
   const checkOutDate = new Date(`${checkIn}T00:00:00Z`);
   checkOutDate.setUTCDate(checkOutDate.getUTCDate() + duration);
   const checkOut = checkOutDate.toISOString().slice(0, 10);
-  const explicitCheckout = parsed.checkoutDay ? `${checkIn.slice(0, 7)}-${String(parsed.checkoutDay).padStart(2, "0")}` : null;
+  const explicitCheckout = resolveStayCheckout(checkIn, parsed);
   const durationCheckout = duration ? checkOut : null;
   if (explicitCheckout && durationCheckout && validISODate(explicitCheckout) && explicitCheckout > checkIn && explicitCheckout !== durationCheckout) {
     const monthLabel = new Intl.DateTimeFormat("en", { timeZone: "Africa/Dar_es_Salaam", month: "short" }).format(new Date(`${explicitCheckout}T12:00:00Z`));

@@ -84,7 +84,7 @@ export function validISODate(value: unknown): value is string {
   return !Number.isNaN(d.valueOf()) && d.toISOString().slice(0, 10) === value;
 }
 
-export type StayFollowup = { checkoutDay: number | null; duration: number | null; durationUnit: "days" | "nights" | null; guests: number | null };
+export type StayFollowup = { checkoutDay: number | null; checkoutMonth: number | null; checkoutYear: number | null; duration: number | null; durationUnit: "days" | "nights" | null; guests: number | null };
 
 export function parseStayFollowup(text: string): StayFollowup {
   const numberWords: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, mmoja: 1, wawili: 2, watatu: 3, wanne: 4, watano: 5, moja: 1, mbili: 2 };
@@ -96,14 +96,37 @@ export function parseStayFollowup(text: string): StayFollowup {
   const guestMatch = text.match(/\b(?:just\s+)?(\d+|one|two|three|four|five|mmoja|wawili|watatu|wanne|watano)\s*(?:guest|people|persons?|adults?|wageni|watu)\b/i);
   const guestToken = guestMatch?.[1]?.toLowerCase();
   const guests = guestToken ? Number(guestToken) || numberWords[guestToken] || null : null;
+  const monthNumbers: Record<string, number> = { jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4, may: 5, jun: 6, june: 6, jul: 7, july: 7, aug: 8, august: 8, sep: 9, sept: 9, september: 9, oct: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12 };
+  const monthPattern = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
+  const dayFirstDate = text.match(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?(${monthPattern})(?:\\s+(?:of\\s+)?(20\\d{2}))?\\b`, "i"));
+  const monthFirstDate = text.match(new RegExp(`\\b(${monthPattern})\\s+(?:of\\s+)?(\\d{1,2})(?:st|nd|rd|th)?(?:\\s*,?\\s*(20\\d{2}))?\\b`, "i"));
+  const dateMatch = dayFirstDate || monthFirstDate;
+  const monthToken = dayFirstDate ? dayFirstDate[2] : monthFirstDate?.[1];
+  const checkoutDayFromDate = dayFirstDate ? Number(dayFirstDate[1]) : monthFirstDate ? Number(monthFirstDate[2]) : null;
   const explicitCheckoutMatch = text.match(/\b(?:check[ -]?out|leaving|leave|until)\s+(?:on\s+)?(\d{1,2})(?:st|nd|rd|th)?\b/i);
   const firstNumber = text.match(/^\s*(\d{1,2})(?:st|nd|rd|th)?\b/i);
   const firstNumberToken = firstNumber?.[1];
   const isDurationNumber = Boolean(durationMatch && firstNumberToken === durationMatch[1]);
   const isGuestNumber = Boolean(guestMatch && firstNumberToken === guestMatch[1]);
   const checkoutMatch = explicitCheckoutMatch || (isDurationNumber || isGuestNumber ? null : firstNumber);
-  const checkoutDay = checkoutMatch ? Number(checkoutMatch[1]) : null;
-  return { checkoutDay: checkoutDay && checkoutDay >= 1 && checkoutDay <= 31 ? checkoutDay : null, duration: duration && duration >= 1 && duration <= 30 ? duration : null, durationUnit, guests: guests && guests >= 1 && guests <= 30 ? guests : null };
+  const checkoutDay = checkoutDayFromDate || (checkoutMatch ? Number(checkoutMatch[1]) : null);
+  const checkoutMonth = monthToken ? monthNumbers[monthToken.toLowerCase()] || null : null;
+  const checkoutYear = dateMatch ? Number((dayFirstDate ? dayFirstDate[3] : monthFirstDate?.[3]) || 0) || null : null;
+  return { checkoutDay: checkoutDay && checkoutDay >= 1 && checkoutDay <= 31 ? checkoutDay : null, checkoutMonth, checkoutYear, duration: duration && duration >= 1 && duration <= 30 ? duration : null, durationUnit, guests: guests && guests >= 1 && guests <= 30 ? guests : null };
+}
+
+export function resolveStayCheckout(checkIn: string, followup: StayFollowup): string | null {
+  if (!validISODate(checkIn) || !followup.checkoutDay) return null;
+  let year = followup.checkoutYear || Number(checkIn.slice(0, 4));
+  let month = followup.checkoutMonth || Number(checkIn.slice(5, 7));
+  if (!followup.checkoutYear && followup.checkoutMonth && month < Number(checkIn.slice(5, 7))) {
+    year++;
+  } else if (!followup.checkoutYear && !followup.checkoutMonth && followup.checkoutDay < Number(checkIn.slice(8, 10))) {
+    month++;
+    if (month > 12) { month = 1; year++; }
+  }
+  const checkout = `${year}-${String(month).padStart(2, "0")}-${String(followup.checkoutDay).padStart(2, "0")}`;
+  return validISODate(checkout) && checkout > checkIn ? checkout : null;
 }
 
 export function formatPendingBookingSms(language: "en" | "sw", amount: number, serviceName: string, bookingId: string | undefined, checkoutUrl: string): string {
