@@ -443,6 +443,61 @@ export async function sendReply(channel: Channel, phone: string, message: string
   }
 }
 
+async function continueAccommodationSearchFromReply(
+  supabase: ReturnType<typeof createAdminClient>, phone: string, channel: Channel, text: string,
+): Promise<string | null> {
+  if (!/\b(check.?out|after|guest|person|people|mgeni|wageni)\b/i.test(text)) return null;
+  const { data: conversation, error } = await supabase.from("booking_assistant_conversations")
+    .select("state,history").eq("customer_phone", phone).eq("channel", channel).maybeSingle();
+  if (error) throw error;
+  const history = Array.isArray(conversation?.history) ? conversation.history as { role?: string; content?: string }[] : [];
+  const askedForDetails = history.some((item) => item.role === "assistant" && /what date will you check out, and how many guests/i.test(String(item.content || "")));
+  if (!askedForDetails) return null;
+
+  const previousRequest = [...history].reverse().find((item) => item.role === "user" && /accommod?ation|accomodation|room|hotel|lodge|stay|chumba|malazi|nyumba/i.test(String(item.content || "")));
+  const originalText = String(previousRequest?.content || "");
+  const dateMatch = originalText.match(/\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?:\s+(?:this year|these year|of\s+(\d{4})|(\d{4})))?\b/i);
+  if (!dateMatch) return null;
+  const monthNumbers: Record<string, string> = { jan: "01", january: "01", feb: "02", february: "02", mar: "03", march: "03", apr: "04", april: "04", may: "05", jun: "06", june: "06", jul: "07", july: "07", aug: "08", august: "08", sep: "09", sept: "09", september: "09", oct: "10", october: "10", nov: "11", november: "11", dec: "12", december: "12" };
+  const month = monthNumbers[dateMatch[2].toLowerCase()];
+  const year = dateMatch[3] || dateMatch[4] || new Intl.DateTimeFormat("en", { timeZone: "Africa/Dar_es_Salaam", year: "numeric" }).format(new Date());
+  const day = String(Number(dateMatch[1])).padStart(2, "0");
+  const checkIn = `${year}-${month}-${day}`;
+  if (!validISODate(checkIn) || checkIn < currentTzDate()) return null;
+
+  const numberWords: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, mmoja: 1, wawili: 2, watatu: 3, wanne: 4, watano: 5 };
+  const durationMatch = text.match(/\bafter\s+(\d+|one|two|three|four|five)\s+days?\b/i) || text.match(/\b(?:baada ya|kwa)\s+(\d+|one|two|three|four|five|moja|mbili|mmoja)\s+siku\b/i);
+  const guestMatch = text.match(/\b(?:just\s+)?(\d+|one|two|three|four|five|mmoja|wawili|watatu|wanne|watano)\s+(?:guests?|people|persons?|adults?|wageni|watu)\b/i);
+  const durationToken = durationMatch?.[1]?.toLowerCase();
+  const guestToken = guestMatch?.[1]?.toLowerCase();
+  const duration = durationToken ? Number(durationToken) || numberWords[durationToken] || 0 : 0;
+  const guests = guestToken ? Number(guestToken) || numberWords[guestToken] || 0 : 0;
+  if (!duration || duration > 30 || !guests || guests > 30) return null;
+
+  const checkOutDate = new Date(`${checkIn}T00:00:00Z`);
+  checkOutDate.setUTCDate(checkOutDate.getUTCDate() + duration);
+  const checkOut = checkOutDate.toISOString().slice(0, 10);
+  const priorState = (conversation?.state || {}) as Context;
+  const priorRequest = priorState.request || {};
+  const request = { ...priorRequest, service_type: "accommodation", check_in: checkIn, check_out: checkOut, guests, dates_confirmed: true };
+  const options = await getListings(supabase, request);
+  let reply: string;
+  if (!options.length) {
+    reply = `I checked ${checkIn} to ${checkOut} for ${guests} guest${guests === 1 ? "" : "s"}, but no available accommodation matched. Would you like different dates or a city?`;
+  } else {
+    const rows = options.slice(0, 3).map((option, index) => {
+      const rate = Number(option.price_per_night || 0);
+      return `${index + 1}. ${option.title}, ${option.city} — TSh ${Math.round(rate * duration).toLocaleString("en-US")} total`;
+    });
+    reply = `Available ${checkIn} to ${checkOut} for ${guests} guest${guests === 1 ? "" : "s"}:\n${rows.join("\n")}\nReply with an option number to continue.`;
+  }
+  const savedHistory = [...history, { role: "user", content: text }, { role: "assistant", content: reply }].slice(-12);
+  const savedState = { ...priorState, request, options: options.slice(0, 5), selected: undefined, quote: undefined, awaiting_confirmation: false };
+  const { error: saveError } = await supabase.from("booking_assistant_conversations").upsert({ customer_phone: phone, channel, state: savedState, history: savedHistory, last_inbound_at: new Date().toISOString(), updated_at: new Date().toISOString() }, { onConflict: "customer_phone,channel" });
+  if (saveError) throw saveError;
+  return reply;
+}
+
 export async function processGuestMessage(channel: Channel, rawPhone: string, text: string, deliveryId: string, linkId?: string): Promise<void> {
   const phone = normalizePhone(rawPhone);
   const supabase = createAdminClient();
@@ -460,7 +515,10 @@ export async function processGuestMessage(channel: Channel, rawPhone: string, te
     // never alter the reservation's paid/confirmed state.
     reply = await bookingCommand(supabase, phone, "STATUS");
   } else {
-    try { reply = await generateAssistantReply(supabase, phone, channel, text); }
+    const continuation = await continueAccommodationSearchFromReply(supabase, phone, channel, text);
+    if (continuation !== null) {
+      reply = continuation;
+    } else try { reply = await generateAssistantReply(supabase, phone, channel, text); }
     catch (error) {
       console.error("Assistant processing failed", { channel, code: error instanceof Error ? error.message.slice(0, 100) : "assistant_error" });
       const accommodationIntent = /\b(accommod?ation|accomodation|room|hotel|lodge|stay|chumba|malazi|nyumba)\b/i.test(text);
