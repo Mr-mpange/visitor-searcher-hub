@@ -410,7 +410,7 @@ export async function generateAssistantReply(supabase: ReturnType<typeof createA
   throw new Error("Gemini exceeded tool-call limit");
 }
 
-export async function sendReply(channel: Channel, phone: string, message: string, idempotencyKey: string, linkId?: string): Promise<void> {
+export async function sendReply(channel: Channel, phone: string, message: string, idempotencyKey: string, linkId?: string, smsReplySender?: string): Promise<void> {
   const supabase = createAdminClient();
   const normalizedPhone = normalizePhone(phone);
   const body = channel === "sms" ? sanitizeSmsText(message) : message.slice(0, 4000);
@@ -447,8 +447,8 @@ export async function sendReply(channel: Channel, phone: string, message: string
       if (!response.ok) throw new Error(`Ghala send failed (${response.status})`);
       await supabase.from("booking_assistant_outbox").update({ provider_message_id: payload.id, delivery_status: payload.status || "SENT", updated_at: new Date().toISOString() }).eq("id", outbox.id);
     } else {
-      const config = resolveAfricaTalkingConfig((name) => Deno.env.get(name));
-      console.info("Outgoing Africa's Talking SMS initiated", { phoneSuffix: safePhoneSuffix(normalizedPhone), senderMode: config.senderMode, senderUsed: config.sender, environment: config.environment, messageLength: body.length, outboxId: outbox.id });
+      const config = resolveAfricaTalkingConfig((name) => Deno.env.get(name), "shortcode", smsReplySender);
+      console.info("Outgoing Africa's Talking SMS initiated", { phoneSuffix: safePhoneSuffix(normalizedPhone), senderMode: config.senderMode, senderUsed: config.sender || "Africa's Talking default", environment: config.environment, messageLength: body.length, outboxId: outbox.id });
       const result = await sendAfricaTalkingSms(config, normalizedPhone, body, linkId);
       console.info("Africa's Talking SMS API response", { outboxId: outbox.id, accepted: result.accepted, statusCode: result.statusCode, status: result.status || "unknown", messageId: result.messageId, responseMessage: result.responseMessage });
       if (!result.accepted) throw new Error(`Africa's Talking rejected SMS (status ${result.statusCode || "unknown"})`);
@@ -637,7 +637,7 @@ async function continueSwahiliStayIntake(
   return reply;
 }
 
-export async function processGuestMessage(channel: Channel, rawPhone: string, text: string, deliveryId: string, linkId?: string): Promise<void> {
+export async function processGuestMessage(channel: Channel, rawPhone: string, text: string, deliveryId: string, linkId?: string, smsReplySender?: string): Promise<void> {
   const phone = normalizePhone(rawPhone);
   const supabase = createAdminClient();
   const command = text.trim().match(/^(HELP|MENU|STATUS(?:\s+\S+)?|PAY(?:\s+\S+)?|START)$/i)?.[0];
@@ -685,5 +685,5 @@ export async function processGuestMessage(channel: Channel, rawPhone: string, te
     }
   }
   console.info("Guest assistant response ready", { channel, deliveryId, responseLength: reply?.length || 0 });
-  await sendReply(channel, phone, reply || "Samahani, huduma ya mazungumzo haipatikani kwa sasa. Tuma HELP, STATUS, au PAY.", `${channel}-${deliveryId}`, linkId);
+  await sendReply(channel, phone, reply || "Samahani, huduma ya mazungumzo haipatikani kwa sasa. Tuma HELP, STATUS, au PAY.", `${channel}-${deliveryId}`, linkId, smsReplySender);
 }

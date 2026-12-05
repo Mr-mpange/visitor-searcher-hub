@@ -59,7 +59,7 @@ serve(async (req) => {
     const work = (async () => {
       const startedAt = Date.now();
       try {
-        await processGuestMessage("sms", sender, text, eventId, linkId);
+        await processGuestMessage("sms", sender, text, eventId, linkId, recipientShortcode);
         const { error } = await supabase.from("booking_assistant_events").update({ status: "processed", processed_at: new Date().toISOString(), error_code: null }).eq("provider", "africas_talking").eq("delivery_id", eventId);
         if (error) throw error;
         console.info("Africa's Talking inbound SMS processing completed", { eventId, elapsedMs: Date.now() - startedAt });

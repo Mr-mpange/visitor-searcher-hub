@@ -337,6 +337,7 @@ serve(async (req) => {
           hours: kind === "event_hall" ? quantity : undefined,
           totalAmount: total,
           bookingStatus: "pending",
+          smsSenderMode: "default",
           bookingId,
           checkoutUrl,
           language: phoneNumber.startsWith("+255") ? "sw" : "en",

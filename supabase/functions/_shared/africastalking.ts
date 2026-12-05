@@ -12,7 +12,7 @@ export type AfricaTalkingConfig = {
   endpoint: string;
 };
 
-export function resolveAfricaTalkingConfig(readEnv: (name: string) => string | undefined): AfricaTalkingConfig {
+export function resolveAfricaTalkingConfig(readEnv: (name: string) => string | undefined, senderModeOverride?: SmsSenderMode, senderOverride?: string): AfricaTalkingConfig {
   const username = (readEnv("AFRICASTALKING_USERNAME") || readEnv("AT_USERNAME") || "sandbox").trim();
   const rawEnvironment = (readEnv("AFRICASTALKING_ENVIRONMENT") || (username === "sandbox" ? "sandbox" : "production")).trim().toLowerCase();
   if (rawEnvironment !== "sandbox" && rawEnvironment !== "production") throw new Error("AFRICASTALKING_ENVIRONMENT must be sandbox or production");
@@ -23,11 +23,10 @@ export function resolveAfricaTalkingConfig(readEnv: (name: string) => string | u
   // Africa's Talking Sandbox supplies its own default sender. Omit `from`
   // there so requests use that default instead of pretending a shortcode is
   // registered in the simulator.
-  const senderMode = (readEnv("SMS_SENDER_MODE") || (environment === "sandbox" ? "default" : "shortcode")).trim().toLowerCase();
+  const senderMode = (senderModeOverride || readEnv("SMS_SENDER_MODE") || (environment === "sandbox" ? "default" : "shortcode")).trim().toLowerCase() as SmsSenderMode;
   if (senderMode !== "default" && senderMode !== "shortcode" && senderMode !== "sender_id") throw new Error("SMS_SENDER_MODE must be default, shortcode, or sender_id");
-  if (senderMode === "default" && environment !== "sandbox") throw new Error("SMS_SENDER_MODE=default is only supported in Sandbox; configure a registered production sender");
   const sender = senderMode === "default" ? "" : senderMode === "shortcode"
-    ? (readEnv("AFRICASTALKING_SHORTCODE") || readEnv("AT_SHORTCODE") || "").trim()
+    ? (senderOverride || readEnv("AFRICASTALKING_SHORTCODE") || readEnv("AT_SHORTCODE") || "").trim()
     : (readEnv("AFRICASTALKING_SENDER_ID") || "").trim();
   if (!sender && senderMode !== "default") throw new Error(senderMode === "shortcode" ? "AFRICASTALKING_SHORTCODE is required for shortcode mode" : "AFRICASTALKING_SENDER_ID is required for sender_id mode");
   const apiKey = (readEnv("AFRICASTALKING_API_KEY") || readEnv("AT_API_KEY") || "").trim();

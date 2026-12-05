@@ -26,11 +26,15 @@ describe("booking assistant input validation", () => {
   });
 
   it("uses Africa's Talking's default sender in Sandbox by omitting the configured sender", () => {
-    const env = { AFRICASTALKING_USERNAME: "sandbox", AFRICASTALKING_API_KEY: "key" };
+    const env = { AFRICASTALKING_USERNAME: "sandbox", AFRICASTALKING_API_KEY: "key", AFRICASTALKING_SHORTCODE: "12345" };
     const config = resolveAfricaTalkingConfig((name) => env[name as keyof typeof env]);
     expect(config.senderMode).toBe("default");
     expect(config.sender).toBe("");
-    expect(() => resolveAfricaTalkingConfig((name) => ({ ...env, AFRICASTALKING_ENVIRONMENT: "production", AFRICASTALKING_USERNAME: "safaristay", SMS_SENDER_MODE: "default" }[name as keyof typeof env]))).toThrow(/only supported in Sandbox/);
+    const smsReply = resolveAfricaTalkingConfig((name) => env[name as keyof typeof env], "shortcode");
+    expect(smsReply.senderMode).toBe("shortcode");
+    expect(smsReply.sender).toBe("12345");
+    const ussdNotification = resolveAfricaTalkingConfig((name) => env[name as keyof typeof env], "default");
+    expect(ussdNotification.sender).toBe("");
   });
 
   it("normalizes delivery reports distinctly from API acceptance", () => {

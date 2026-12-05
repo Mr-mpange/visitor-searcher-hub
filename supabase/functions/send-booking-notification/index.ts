@@ -30,6 +30,7 @@ interface BookingNotification {
   bookingId?: string;
   checkoutUrl?: string;
   language?: 'en' | 'sw';
+  smsSenderMode?: 'default' | 'shortcode' | 'sender_id';
 }
 
 serve(async (req) => {
@@ -180,8 +181,8 @@ serve(async (req) => {
 
       for (const recipient of recipients) {
         try {
-          const config = resolveAfricaTalkingConfig((name) => Deno.env.get(name));
-          console.info("Booking notification SMS initiated", { phoneSuffix: safePhoneSuffix(recipient.phone!), senderMode: config.senderMode, senderUsed: config.sender, environment: config.environment, recipientRole: recipient.isProvider ? "provider" : "customer" });
+          const config = resolveAfricaTalkingConfig((name) => Deno.env.get(name), body.smsSenderMode);
+          console.info("Booking notification SMS initiated", { phoneSuffix: safePhoneSuffix(recipient.phone!), senderMode: config.senderMode, senderUsed: config.sender || "Africa's Talking default", environment: config.environment, recipientRole: recipient.isProvider ? "provider" : "customer" });
           const result = await sendAfricaTalkingSms(config, recipient.phone!, recipient.isProvider ? providerSmsMessage : smsMessage);
           console.info("Booking notification Africa's Talking response", { phoneSuffix: safePhoneSuffix(recipient.phone!), accepted: result.accepted, statusCode: result.statusCode, status: result.status || "unknown", messageId: result.messageId, responseMessage: result.responseMessage });
           if (result.accepted) {
