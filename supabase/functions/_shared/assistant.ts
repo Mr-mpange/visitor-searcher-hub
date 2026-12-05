@@ -461,7 +461,24 @@ export async function processGuestMessage(channel: Channel, rawPhone: string, te
     try { reply = await generateAssistantReply(supabase, phone, channel, text); }
     catch (error) {
       console.error("Assistant processing failed", { channel, code: error instanceof Error ? error.message.slice(0, 100) : "assistant_error" });
-      reply = "Samahani, huduma ya mazungumzo haipatikani kwa sasa. Tuma HELP, STATUS, au PAY. / Sorry, chat is temporarily unavailable. Try HELP, STATUS, or PAY.";
+      const accommodationIntent = /\b(accommod?ation|accomodation|room|hotel|lodge|stay|chumba|malazi|nyumba)\b/i.test(text);
+      const monthNames: Record<string, string> = { jan: "January", january: "January", feb: "February", february: "February", mar: "March", march: "March", apr: "April", april: "April", may: "May", jun: "June", june: "June", jul: "July", july: "July", aug: "August", august: "August", sep: "September", sept: "September", september: "September", oct: "October", october: "October", nov: "November", november: "November", dec: "December", december: "December" };
+      const dateMatch = text.match(/\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?:\s+(?:this year|these year|of\s+(\d{4})|(\d{4})))?\b/i);
+      const localYear = new Intl.DateTimeFormat("en", { timeZone: "Africa/Dar_es_Salaam", year: "numeric" }).format(new Date());
+      const dateLabel = dateMatch ? `${Number(dateMatch[1])} ${monthNames[dateMatch[2].toLowerCase()]} ${dateMatch[3] || dateMatch[4] || localYear}` : null;
+      const roomCount = /\b(one|1)\s+rooms?\b/i.test(text) || /\bchumba\s+kimoja\b/i.test(text) ? "one room" : null;
+      if (accommodationIntent && dateLabel) {
+        reply = `I can help find accommodation${roomCount ? ` for ${roomCount}` : ""}. I noted check-in on ${dateLabel}. What date will you check out, and how many guests will stay? Example: 27 Dec, 2 guests.`;
+        try {
+          const { data: prior } = await supabase.from("booking_assistant_conversations").select("state,history").eq("customer_phone", phone).eq("channel", channel).maybeSingle();
+          const history = Array.isArray(prior?.history) ? prior.history : [];
+          await supabase.from("booking_assistant_conversations").upsert({ customer_phone: phone, channel, state: prior?.state || {}, history: [...history, { role: "user", content: text }, { role: "assistant", content: reply }].slice(-12), last_inbound_at: new Date().toISOString(), updated_at: new Date().toISOString() }, { onConflict: "customer_phone,channel" });
+        } catch (saveError) {
+          console.warn("Could not save accommodation clarification context", { channel, code: saveError instanceof Error ? saveError.message.slice(0, 80) : "context_save_failed" });
+        }
+      } else {
+        reply = "Samahani, huduma ya mazungumzo haipatikani kwa sasa. Tuma HELP, STATUS, au PAY. / Sorry, chat is temporarily unavailable. Try HELP, STATUS, or PAY.";
+      }
     }
   }
   await sendReply(channel, phone, reply, `${channel}-${deliveryId}`, linkId);
