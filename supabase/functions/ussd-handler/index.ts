@@ -2,12 +2,13 @@ import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { normalizePhone } from "../_shared/logic.ts";
 
-type ServiceKind = "accommodation" | "ride" | "event_hall";
+type ServiceKind = "accommodation" | "ride" | "event_hall" | "tourism";
 type Listing = {
   id: string;
   title: string;
   city: string;
   provider_id: string;
+  type?: string;
   price_per_night?: number;
   price_per_day?: number;
   price_per_hour?: number;
@@ -31,6 +32,7 @@ const serviceConfig: Record<ServiceKind, { table: string; label: string; rate: s
   accommodation: { table: "accommodations", label: "Accommodation", rate: "price_per_night", unit: "nights" },
   ride: { table: "rides", label: "Ride", rate: "price_per_day", unit: "days" },
   event_hall: { table: "event_halls", label: "Event venue", rate: "price_per_hour", unit: "hours" },
+  tourism: { table: "rides", label: "Tour or attraction", rate: "price_per_day", unit: "days" },
 };
 
 const reply = (text: string, status = 200) => new Response(text, {
@@ -38,7 +40,7 @@ const reply = (text: string, status = 200) => new Response(text, {
   headers: { ...corsHeaders, "Content-Type": "text/plain; charset=utf-8" },
 });
 
-const menu = "CON Welcome to SafariStay\n1. Accommodation\n2. Rides\n3. Event venues\n4. My bookings\n5. Help";
+const menu = "CON Welcome to SafariStay\n1. Accommodation\n2. Rides\n3. Event venues\n4. Tours & attractions\n5. My bookings\n6. Help";
 
 function validDate(value: string): string | null {
   if (!/^\d{8}$/.test(value)) return null;
@@ -59,15 +61,19 @@ function addDays(date: string, days: number): string {
 async function loadListings(supabase: ReturnType<typeof createClient>, kind: ServiceKind, city?: string) {
   const { table, rate } = serviceConfig[kind];
   let query = supabase.from(table)
-    .select(`id,title,city,provider_id,${rate},provider:providers(business_phone,business_email)`)
+    .select(`id,title,city,type,provider_id,${rate},provider:providers(business_phone,business_email)`)
     .eq("available", true)
     .eq("status", "approved")
     .order("title")
     .limit(100);
+  if (kind === "tourism") query = query.or("type.ilike.%tour%,type.ilike.%attraction%,type.ilike.%excursion%,type.ilike.%safari%,type.ilike.%sightseeing%");
   if (city) query = query.eq("city", city);
   const { data, error } = await query;
   if (error) throw error;
-  return (data || []) as Listing[];
+  const listings = (data || []) as Listing[];
+  return kind === "tourism"
+    ? listings.filter((listing) => /tour|attraction|excursion|safari|sightseeing/i.test(listing.type || ""))
+    : listings;
 }
 
 serve(async (req) => {
@@ -100,10 +106,10 @@ serve(async (req) => {
     if (!text) return reply(menu);
     const parts = text.split("*");
     const root = parts[0];
-    if (root === "5" && parts.length === 1) {
-      return reply("END SafariStay help: Browse available stays, rides, or venues and confirm your request. Provider confirmation will follow by SMS.");
+    if (root === "6" && parts.length === 1) {
+      return reply("END SafariStay: Choose a stay, ride, tour, or venue. Pay by the SMS link to confirm; use My bookings to check status.");
     }
-    if (root === "4" && parts.length === 1) {
+    if (root === "5" && parts.length === 1) {
       const { data, error } = await supabase.from("bookings")
         .select("id,service_type,total_amount,status,created_at")
         .eq("customer_phone", phoneNumber)
@@ -115,14 +121,15 @@ serve(async (req) => {
       return reply(`END Your recent bookings:\n${rows}`);
     }
 
-    const kind: ServiceKind | null = root === "1" ? "accommodation" : root === "2" ? "ride" : root === "3" ? "event_hall" : null;
-    if (!kind) return reply(`${menu}\n0. Start again`);
+    const kind: ServiceKind | null = root === "1" ? "accommodation" : root === "2" ? "ride" : root === "3" ? "event_hall" : root === "4" ? "tourism" : null;
+    const bookingKind = kind === "tourism" ? "ride" : kind;
+    if (!kind || !bookingKind) return reply(`${menu}\n0. Start again`);
     if (parts.length === 2 && parts[1] === "0") return reply("END Booking request cancelled.");
     if (parts.length === 1) {
       const listings = await loadListings(supabase, kind);
       const cities = [...new Set(listings.map((listing) => listing.city).filter(Boolean))].slice(0, 5);
       if (!cities.length) return reply("END There are no available listings in this category yet.");
-      return reply(`CON Choose a ${serviceConfig[kind].label.toLowerCase()} location:\n${cities.map((city, i) => `${i + 1}. ${city}`).join("\n")}\n0. Cancel`);
+      return reply(`CON Choose a ${kind === "tourism" ? "tour destination" : `${serviceConfig[kind].label.toLowerCase()} location`}:\n${cities.map((city, i) => `${i + 1}. ${city}`).join("\n")}\n0. Cancel`);
     }
 
     const cityIndex = Number(parts[1]) - 1;
@@ -136,7 +143,7 @@ serve(async (req) => {
       if (!choices.length) return reply("END There are no available listings in this location yet.");
       const rateKey = serviceConfig[kind].rate as keyof Listing;
       const rows = choices.map((listing, i) => `${i + 1}. ${listing.title} - TSh ${listing[rateKey]}`).join("\n");
-      return reply(`CON Choose a listing:\n${rows}\n0. Cancel`);
+      return reply(`CON Choose a ${kind === "tourism" ? "tour or attraction" : "listing"}:\n${rows}\n0. Cancel`);
     }
 
     const listingIndex = Number(parts[2]) - 1;
@@ -161,7 +168,7 @@ serve(async (req) => {
     const endDate = addDays(date, kind === "event_hall" ? 0 : quantity);
 
     if (parts.length <= quantityIndex + 1) {
-      const dateLabel = kind === "accommodation" ? `Check-in ${date}` : kind === "ride" ? `Start ${date}` : `Event date ${date}`;
+      const dateLabel = kind === "accommodation" ? `Check-in ${date}` : kind === "ride" ? `Start ${date}` : kind === "tourism" ? `Tour date ${date}` : `Event date ${date}`;
       return reply(`CON ${listing.title}\n${dateLabel}\n${quantity} ${unit}\nTotal TSh ${total}\n1. Continue to payment\n0. Cancel`);
     }
     const decisionIndex = parts.findIndex((part, index) => index > quantityIndex && ["0", "1"].includes(part));
@@ -222,7 +229,7 @@ serve(async (req) => {
     });
     if (ownConfirmedBooking) return reply(`END You already have a confirmed booking for these dates. Ref ${ownConfirmedBooking.id.slice(0, 8)}. Send STATUS by SMS for details.`);
 
-    const notes = kind === "event_hall" ? `USSD request; duration: ${quantity} hours` : "USSD booking request";
+    const notes = kind === "event_hall" ? `USSD request; duration: ${quantity} hours` : kind === "tourism" ? `USSD tour request; duration: ${quantity} days` : "USSD booking request";
     let bookingId = existingBooking?.id;
     if (!bookingId) {
       bookingId = crypto.randomUUID();
@@ -230,12 +237,12 @@ serve(async (req) => {
         id: bookingId,
         user_id: null,
         provider_id: listing.provider_id,
-        service_type: kind,
+        service_type: bookingKind,
         service_id: listing.id,
         check_in: kind === "accommodation" ? date : null,
         check_out: kind === "accommodation" ? endDate : null,
-        start_date: kind === "ride" || kind === "event_hall" ? date : null,
-        end_date: kind === "ride" ? endDate : kind === "event_hall" ? date : null,
+        start_date: bookingKind === "ride" || bookingKind === "event_hall" ? date : null,
+        end_date: bookingKind === "ride" ? endDate : bookingKind === "event_hall" ? date : null,
         guests: 1,
         total_amount: total,
         status: "pending",
@@ -280,7 +287,7 @@ serve(async (req) => {
             description: `SafariStay booking: ${listing.title}`,
             metadata: {
               booking_id: bookingId,
-              service_type: kind,
+              service_type: bookingKind,
               service_name: listing.title,
             },
             expires_in: 3600,
@@ -324,15 +331,15 @@ serve(async (req) => {
         method: "POST",
         headers: { "Content-Type": "application/json", apikey: serviceRoleKey, Authorization: `Bearer ${serviceRoleKey}` },
         body: JSON.stringify({
-          type: kind,
+          type: bookingKind,
           serviceName: listing.title,
           customerPhone: phoneNumber,
           providerPhone: provider?.business_phone || undefined,
           providerEmail: provider?.business_email || undefined,
           checkIn: kind === "accommodation" ? date : undefined,
           checkOut: kind === "accommodation" ? endDate : undefined,
-          startDate: kind === "ride" ? date : undefined,
-          endDate: kind === "ride" ? endDate : undefined,
+          startDate: bookingKind === "ride" ? date : undefined,
+          endDate: bookingKind === "ride" ? endDate : undefined,
           eventDate: kind === "event_hall" ? date : undefined,
           hours: kind === "event_hall" ? quantity : undefined,
           totalAmount: total,
@@ -353,7 +360,7 @@ serve(async (req) => {
       console.error("USSD booking notification failed:", notificationError);
     }
 
-    return reply(`END Request received. Ref ${bookingId.slice(0, 8)}.${smsAccepted ? ` Payment link sent by SMS to ${phoneNumber}. Complete payment to confirm your booking.` : ` SMS could not be sent. Pay here: ${checkoutUrl}`}`);
+    return reply(`END Ref ${bookingId.slice(0, 8)}.${smsAccepted ? " Check SMS for the payment link. Pay to confirm." : ` SMS not sent. Pay here: ${checkoutUrl}`}`);
   } catch (error) {
     console.error("USSD booking error:", error);
     return reply("END We could not process that request. Please try again later.", 500);

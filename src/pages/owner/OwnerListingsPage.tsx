@@ -40,9 +40,9 @@ const typeConfig = {
     priceLabel: "/night",
   },
   rides: {
-    title: "Rides & Transport",
+    title: "Rides, Tours & Attractions",
     icon: Car,
-    addLabel: "Add Vehicle",
+    addLabel: "Add Ride or Tour",
     table: "rides" as const,
     priceField: "price_per_day",
     priceLabel: "/day",

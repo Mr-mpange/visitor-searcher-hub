@@ -39,7 +39,7 @@ const typeConfig = {
     },
   },
   rides: {
-    title: "Vehicle",
+    title: "Ride, Tour or Attraction",
     table: "rides" as const,
     fields: {
       price: { label: "Price per Day ($)", field: "price_per_day" },
@@ -47,7 +47,7 @@ const typeConfig = {
         { name: "seats", label: "Number of Seats", type: "number", default: 4 },
         { name: "price_per_km", label: "Price per KM ($)", type: "number", default: 0 },
       ],
-      types: ["Safari Vehicle", "Airport Transfer", "Group Transport", "City Tour", "Long Distance"],
+      types: ["Safari Vehicle", "Airport Transfer", "Group Transport", "City Tour", "Guided Tour", "Tourist Attraction", "Excursion", "Long Distance"],
       listField: "features",
       listLabel: "Features (comma separated)",
       listPlaceholder: "4WD, AC, WiFi, GPS",
