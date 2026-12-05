@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canFallbackToGemini, constantTimeHexEqual, explicitlyConfirmed, extractGhalaInbound, formatPendingBookingSms, formatProviderFailure, geminiFunctionResponseTurn, includesCalendarDate, isPaymentClaim, normalizePhone, parseStayFollowup, resolveStayCheckout, selectAssistantProvider, validISODate, verifyGhalaSignature } from "../../supabase/functions/_shared/logic";
+import { canFallbackToGemini, constantTimeHexEqual, explicitlyConfirmed, extractGhalaInbound, formatPendingBookingSms, formatProviderFailure, geminiFunctionResponseTurn, includesCalendarDate, isPaymentClaim, normalizePhone, parseCalendarDate, parseStayFollowup, resolveStayCheckout, selectAssistantProvider, validISODate, verifyGhalaSignature } from "../../supabase/functions/_shared/logic";
 import { normalizeDeliveryStatus, resolveAfricaTalkingConfig, safePhoneSuffix } from "../../supabase/functions/_shared/africastalking";
 
 describe("booking assistant input validation", () => {
@@ -93,7 +93,10 @@ describe("booking assistant input validation", () => {
     const dateReply = parseStayFollowup("in dec of 30 and we will be 5 people");
     expect(dateReply).toMatchObject({ checkoutDay: 30, checkoutMonth: 12, guests: 5 });
     expect(resolveStayCheckout("2026-12-26", dateReply)).toBe("2026-12-30");
+    expect(resolveStayCheckout("2026-12-26", parseStayFollowup("12 od january"))).toBe("2027-01-12");
     expect(resolveStayCheckout("2026-12-26", parseStayFollowup("Jan 2 and 2 guests"))).toBe("2027-01-02");
+    expect(parseCalendarDate("accormodation for 26 of dec these year a place with one room", "2026")).toBe("2026-12-26");
+    expect(parseCalendarDate("12 od january", "2027")).toBe("2027-01-12");
   });
 
   it("formats concise bilingual checkout SMS with the payment link intact", () => {

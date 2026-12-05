@@ -1,10 +1,10 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { canFallbackToGemini, explicitlyConfirmed, geminiFunctionResponseTurn, includesCalendarDate, isPaymentClaim, normalizePhone, parseStayFollowup, resolveStayCheckout, selectAssistantProvider, validISODate } from "./logic.ts";
+import { canFallbackToGemini, explicitlyConfirmed, geminiFunctionResponseTurn, includesCalendarDate, isPaymentClaim, normalizePhone, parseCalendarDate, parseStayFollowup, resolveStayCheckout, selectAssistantProvider, validISODate } from "./logic.ts";
 import { resolveAfricaTalkingConfig, safePhoneSuffix, sendAfricaTalkingSms } from "./africastalking.ts";
 
 export type Channel = "whatsapp" | "sms";
 type ServiceType = "accommodation" | "ride" | "event_hall";
-type Context = { request?: Record<string, unknown>; options?: Record<string, unknown>[]; selected?: Record<string, unknown>; quote?: Record<string, unknown>; awaiting_confirmation?: boolean; booking_id?: string; recent_context?: unknown[] };
+type Context = { request?: Record<string, unknown>; options?: Record<string, unknown>[]; selected?: Record<string, unknown>; quote?: Record<string, unknown>; awaiting_confirmation?: boolean; awaiting_stay_details?: boolean; booking_id?: string; recent_context?: unknown[] };
 const serviceTables: Record<ServiceType, { table: string; rate: string; unit: string }> = {
   accommodation: { table: "accommodations", rate: "price_per_night", unit: "night" },
   ride: { table: "rides", rate: "price_per_day", unit: "day" },
@@ -495,6 +495,26 @@ async function continueAccommodationSearchFromReply(
   if (error) throw error;
   const history = Array.isArray(conversation?.history) ? conversation.history as { role?: string; content?: string }[] : [];
   const savedState = (conversation?.state || {}) as Context & { awaiting_checkout_clarification?: boolean; awaiting_guest_count?: boolean; requested_duration_days?: number; candidate_checkout?: string; pending_guest_count?: number };
+  const lastAssistantText = [...history].reverse().find((item) => item.role === "assistant")?.content || "";
+  const activeRequest = savedState.request || {};
+  if (/no accommodation is available|no available accommodation matched/i.test(String(lastAssistantText))
+    && activeRequest.service_type === "accommodation" && typeof activeRequest.check_in === "string" && typeof activeRequest.check_out === "string" && Number(activeRequest.guests) > 0) {
+    const currentYear = new Intl.DateTimeFormat("en", { timeZone: "Africa/Dar_es_Salaam", year: "numeric" }).format(new Date());
+    let nextCheckIn = parseCalendarDate(text, currentYear);
+    if (nextCheckIn && nextCheckIn <= currentTzDate() && !/\b20\d{2}\b/.test(text)) {
+      const rollover = new Date(`${nextCheckIn}T00:00:00Z`);
+      rollover.setUTCFullYear(rollover.getUTCFullYear() + 1);
+      nextCheckIn = rollover.toISOString().slice(0, 10);
+    }
+    if (nextCheckIn && nextCheckIn > currentTzDate()) {
+      const nights = Math.max(1, (Date.parse(`${activeRequest.check_out}T00:00:00Z`) - Date.parse(`${activeRequest.check_in}T00:00:00Z`)) / 86400000);
+      const checkoutDate = new Date(`${nextCheckIn}T00:00:00Z`);
+      checkoutDate.setUTCDate(checkoutDate.getUTCDate() + nights);
+      const request = { ...activeRequest, check_in: nextCheckIn, check_out: checkoutDate.toISOString().slice(0, 10), dates_confirmed: true };
+      const reply = await searchStayAndReply(supabase, phone, channel, text, history, { ...savedState, request }, Number(activeRequest.guests));
+      return reply;
+    }
+  }
   if (savedState.awaiting_guest_count && savedState.request?.check_in && savedState.request?.check_out) {
     const count = text.match(/\b(\d{1,2}|one|two|three|four|five|mmoja|wawili|watatu|wanne|watano)\b/i)?.[1]?.toLowerCase();
     const numbers: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, mmoja: 1, wawili: 2, watatu: 3, wanne: 4, watano: 5 };
@@ -543,20 +563,16 @@ async function continueAccommodationSearchFromReply(
     return reply;
   }
 
-  if (!/\b(check.?out|after|guest|person|people|mgeni|wageni|stay|days?|nights?)\b/i.test(text)) return null;
-  const askedForDetails = history.some((item) => item.role === "assistant" && /what date will you check out, and how many guests/i.test(String(item.content || "")));
-  if (!askedForDetails) return null;
-
-  const previousRequest = [...history].reverse().find((item) => item.role === "user" && (/\bac\w{0,4}modation\b|room|hotel|lodge|stay|chumba|malazi|nyumba/i.test(String(item.content || "")) || includesCalendarDate(String(item.content || ""))));
-  const originalText = String(previousRequest?.content || "");
-  const datePattern = /\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?:\s+(?:this year|these year|of\s+(\d{4})|(\d{4})))?\b/i;
-  const dateMatch = originalText.match(datePattern) || [...history].reverse().filter((item) => item.role === "assistant").map((item) => String(item.content || "")).map((content) => content.match(datePattern)).find(Boolean);
-  if (!dateMatch) return null;
-  const monthNumbers: Record<string, string> = { jan: "01", january: "01", feb: "02", february: "02", mar: "03", march: "03", apr: "04", april: "04", may: "05", jun: "06", june: "06", jul: "07", july: "07", aug: "08", august: "08", sep: "09", sept: "09", september: "09", oct: "10", october: "10", nov: "11", november: "11", dec: "12", december: "12" };
-  const month = monthNumbers[dateMatch[2].toLowerCase()];
-  const year = dateMatch[3] || dateMatch[4] || new Intl.DateTimeFormat("en", { timeZone: "Africa/Dar_es_Salaam", year: "numeric" }).format(new Date());
-  const day = String(Number(dateMatch[1])).padStart(2, "0");
-  const checkIn = `${year}-${month}-${day}`;
+  const askedForDetails = history.some((item) => item.role === "assistant" && /check[ -]?out|checkout/i.test(String(item.content || "")) && /guest|people|wageni|watu/i.test(String(item.content || "")));
+  const hasPriorStayRequest = history.some((item) => item.role === "user" && /ac\w{0,4}modation|room|hotel|lodge|chumba|malazi|nyumba/i.test(String(item.content || "")));
+  const hasStayContext = Boolean(savedState.awaiting_stay_details || askedForDetails || hasPriorStayRequest && history.some((item) => includesCalendarDate(String(item.content || ""))));
+  if (!hasStayContext) return null;
+  const stateCheckIn = typeof savedState.request?.check_in === "string" ? savedState.request.check_in : "";
+  const currentYear = new Intl.DateTimeFormat("en", { timeZone: "Africa/Dar_es_Salaam", year: "numeric" }).format(new Date());
+  const historyCheckIn = history.filter((item) => item.role === "user").map((item) => parseCalendarDate(String(item.content || ""), currentYear)).find(Boolean)
+    || [...history].reverse().filter((item) => item.role === "assistant").map((item) => parseCalendarDate(String(item.content || ""), currentYear)).find(Boolean);
+  const checkIn = validISODate(stateCheckIn) ? stateCheckIn : historyCheckIn || "";
+  if (!checkIn) return null;
   if (!validISODate(checkIn) || checkIn < currentTzDate()) return null;
 
   const parsed = parseStayFollowup(text);
@@ -570,7 +586,7 @@ async function continueAccommodationSearchFromReply(
   if (explicitCheckout && durationCheckout && validISODate(explicitCheckout) && explicitCheckout > checkIn && explicitCheckout !== durationCheckout) {
     const monthLabel = new Intl.DateTimeFormat("en", { timeZone: "Africa/Dar_es_Salaam", month: "short" }).format(new Date(`${explicitCheckout}T12:00:00Z`));
     const reply = `I understood check-in ${checkIn}. You mentioned checkout ${explicitCheckout} and staying ${duration} ${parsed.durationUnit || "days"}, which ends on ${durationCheckout}. Which checkout should I use: ${parsed.checkoutDay} ${monthLabel} or ${duration} days? Also, how many guests?`;
-    const state = { request: { service_type: "accommodation", check_in: checkIn }, awaiting_checkout_clarification: true, requested_duration_days: duration, candidate_checkout: explicitCheckout };
+    const state = { request: { service_type: "accommodation", check_in: checkIn }, awaiting_stay_details: false, awaiting_checkout_clarification: true, requested_duration_days: duration, candidate_checkout: explicitCheckout };
     const { error: saveError } = await supabase.from("booking_assistant_conversations").upsert({ customer_phone: phone, channel, state, history: [...history, { role: "user", content: text }, { role: "assistant", content: reply }].slice(-12), last_inbound_at: new Date().toISOString(), updated_at: new Date().toISOString() }, { onConflict: "customer_phone,channel" });
     if (saveError) throw saveError;
     return reply;
@@ -578,7 +594,7 @@ async function continueAccommodationSearchFromReply(
   const resolvedCheckout = explicitCheckout && validISODate(explicitCheckout) && explicitCheckout > checkIn ? explicitCheckout : durationCheckout;
   if (!resolvedCheckout) return null;
   if (!guests || guests > 30) {
-    const state = { request: { service_type: "accommodation", check_in: checkIn, check_out: resolvedCheckout, dates_confirmed: true }, awaiting_guest_count: true };
+    const state = { request: { service_type: "accommodation", check_in: checkIn, check_out: resolvedCheckout, dates_confirmed: true }, awaiting_stay_details: false, awaiting_guest_count: true };
     const nights = Math.max(1, (Date.parse(`${resolvedCheckout}T00:00:00Z`) - Date.parse(`${checkIn}T00:00:00Z`)) / 86400000);
     const reply = `I have check-in ${checkIn} and checkout ${resolvedCheckout} (${nights} nights). How many guests will stay?`;
     const { error: saveError } = await supabase.from("booking_assistant_conversations").upsert({ customer_phone: phone, channel, state, history: [...history, { role: "user", content: text }, { role: "assistant", content: reply }].slice(-12), last_inbound_at: new Date().toISOString(), updated_at: new Date().toISOString() }, { onConflict: "customer_phone,channel" });
@@ -601,7 +617,7 @@ async function continueAccommodationSearchFromReply(
     reply = `Available ${checkIn} to ${checkOut} for ${guests} guest${guests === 1 ? "" : "s"}:\n${rows.join("\n")}\nReply with an option number to continue.`;
   }
   const savedHistory = [...history, { role: "user", content: text }, { role: "assistant", content: reply }].slice(-12);
-  const updatedState = { ...priorState, request, options: options.slice(0, 5), selected: undefined, quote: undefined, awaiting_confirmation: false };
+  const updatedState = { ...priorState, request, options: options.slice(0, 5), selected: undefined, quote: undefined, awaiting_stay_details: false, awaiting_confirmation: false };
   const { error: saveError } = await supabase.from("booking_assistant_conversations").upsert({ customer_phone: phone, channel, state: updatedState, history: savedHistory, last_inbound_at: new Date().toISOString(), updated_at: new Date().toISOString() }, { onConflict: "customer_phone,channel" });
   if (saveError) throw saveError;
   return reply;
@@ -702,18 +718,38 @@ export async function processGuestMessage(channel: Channel, rawPhone: string, te
       const dateMatch = text.match(/\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?:\s+(?:this year|these year|of\s+(\d{4})|(\d{4})))?\b/i);
       const localYear = new Intl.DateTimeFormat("en", { timeZone: "Africa/Dar_es_Salaam", year: "numeric" }).format(new Date());
       const dateLabel = dateMatch ? `${Number(dateMatch[1])} ${monthNames[dateMatch[2].toLowerCase()]} ${dateMatch[3] || dateMatch[4] || localYear}` : null;
+      const checkIn = parseCalendarDate(text, localYear);
       const roomCount = /\b(one|1)\s+rooms?\b/i.test(text) || /\bchumba\s+kimoja\b/i.test(text) ? "one room" : null;
       if (accommodationIntent && dateLabel) {
         reply = `I can help find accommodation${roomCount ? ` for ${roomCount}` : ""}. I noted check-in on ${dateLabel}. What date will you check out, and how many guests will stay? Example: 27 Dec, 2 guests.`;
         try {
           const { data: prior } = await supabase.from("booking_assistant_conversations").select("state,history").eq("customer_phone", phone).eq("channel", channel).maybeSingle();
           const history = Array.isArray(prior?.history) ? prior.history : [];
-          await supabase.from("booking_assistant_conversations").upsert({ customer_phone: phone, channel, state: prior?.state || {}, history: [...history, { role: "user", content: text }, { role: "assistant", content: reply }].slice(-12), last_inbound_at: new Date().toISOString(), updated_at: new Date().toISOString() }, { onConflict: "customer_phone,channel" });
+          const priorState = (prior?.state || {}) as Context;
+          const state = checkIn && validISODate(checkIn)
+            ? { ...priorState, request: { ...(priorState.request || {}), service_type: "accommodation", check_in: checkIn, room_count: roomCount ? 1 : undefined }, awaiting_stay_details: true }
+            : priorState;
+          await supabase.from("booking_assistant_conversations").upsert({ customer_phone: phone, channel, state, history: [...history, { role: "user", content: text }, { role: "assistant", content: reply }].slice(-12), last_inbound_at: new Date().toISOString(), updated_at: new Date().toISOString() }, { onConflict: "customer_phone,channel" });
         } catch (saveError) {
           console.warn("Could not save accommodation clarification context", { channel, code: saveError instanceof Error ? saveError.message.slice(0, 80) : "context_save_failed" });
         }
       } else {
-        reply = "Samahani, huduma ya mazungumzo haipatikani kwa sasa. Tuma HELP, STATUS, au PAY. / Sorry, chat is temporarily unavailable. Try HELP, STATUS, or PAY.";
+        let priorState: Context = {};
+        let previousHistory: { role?: string; content?: string }[] = [];
+        try {
+          const { data: prior } = await supabase.from("booking_assistant_conversations").select("state,history").eq("customer_phone", phone).eq("channel", channel).maybeSingle();
+          priorState = (prior?.state || {}) as Context;
+          previousHistory = Array.isArray(prior?.history) ? prior.history as { role?: string; content?: string }[] : [];
+        } catch { /* keep a concise fallback even if context storage is unavailable */ }
+        const pendingStay = Boolean(priorState.awaiting_stay_details || previousHistory.some((item) => item.role === "assistant" && /check[ -]?out/i.test(String(item.content || "")) && /guest|people/i.test(String(item.content || ""))));
+        reply = pendingStay
+          ? "Please send your checkout date and guest count, for example: 30 Dec, 5 guests. You can write in English or Kiswahili."
+          : "Samahani, huduma ya mazungumzo haipatikani kwa sasa. Tuma HELP, STATUS, au PAY. / Sorry, chat is temporarily unavailable. Try HELP, STATUS, or PAY.";
+        try {
+          await supabase.from("booking_assistant_conversations").upsert({ customer_phone: phone, channel, state: priorState, history: [...previousHistory, { role: "user", content: text }, { role: "assistant", content: reply }].slice(-12), last_inbound_at: new Date().toISOString(), updated_at: new Date().toISOString() }, { onConflict: "customer_phone,channel" });
+        } catch (saveError) {
+          console.warn("Could not save assistant fallback context", { channel, code: saveError instanceof Error ? saveError.message.slice(0, 80) : "context_save_failed" });
+        }
       }
     }
   }

@@ -84,6 +84,25 @@ export function validISODate(value: unknown): value is string {
   return !Number.isNaN(d.valueOf()) && d.toISOString().slice(0, 10) === value;
 }
 
+export function parseCalendarDate(text: string, defaultYear: string): string | null {
+  const iso = text.match(/\b(20\d{2})-(\d{2})-(\d{2})\b/);
+  if (iso) {
+    const value = iso[0];
+    return validISODate(value) ? value : null;
+  }
+  const monthNumbers: Record<string, string> = { jan: "01", january: "01", feb: "02", february: "02", mar: "03", march: "03", apr: "04", april: "04", may: "05", jun: "06", june: "06", jul: "07", july: "07", aug: "08", august: "08", sep: "09", sept: "09", september: "09", oct: "10", october: "10", nov: "11", november: "11", dec: "12", december: "12" };
+  const monthPattern = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
+  const dayFirst = text.match(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:(?:of|od)\\s+)?(${monthPattern})(?:\\s+(?:(?:this|these)\\s+year|(?:of|od)\\s+(20\\d{2})|(20\\d{2})))?\\b`, "i"));
+  const monthFirst = text.match(new RegExp(`\\b(${monthPattern})\\s+(?:(?:of|od)\\s+)?(\\d{1,2})(?:st|nd|rd|th)?(?:\\s*,?\\s*(20\\d{2}))?\\b`, "i"));
+  const match = dayFirst || monthFirst;
+  if (!match) return null;
+  const monthName = dayFirst ? dayFirst[2] : monthFirst![1];
+  const day = Number(dayFirst ? dayFirst[1] : monthFirst![2]);
+  const year = (dayFirst ? dayFirst[3] || dayFirst[4] : monthFirst?.[3]) || defaultYear;
+  const value = `${year}-${monthNumbers[monthName.toLowerCase()]}-${String(day).padStart(2, "0")}`;
+  return validISODate(value) ? value : null;
+}
+
 export type StayFollowup = { checkoutDay: number | null; checkoutMonth: number | null; checkoutYear: number | null; duration: number | null; durationUnit: "days" | "nights" | null; guests: number | null };
 
 export function parseStayFollowup(text: string): StayFollowup {
@@ -98,8 +117,8 @@ export function parseStayFollowup(text: string): StayFollowup {
   const guests = guestToken ? Number(guestToken) || numberWords[guestToken] || null : null;
   const monthNumbers: Record<string, number> = { jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4, may: 5, jun: 6, june: 6, jul: 7, july: 7, aug: 8, august: 8, sep: 9, sept: 9, september: 9, oct: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12 };
   const monthPattern = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
-  const dayFirstDate = text.match(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?(${monthPattern})(?:\\s+(?:of\\s+)?(20\\d{2}))?\\b`, "i"));
-  const monthFirstDate = text.match(new RegExp(`\\b(${monthPattern})\\s+(?:of\\s+)?(\\d{1,2})(?:st|nd|rd|th)?(?:\\s*,?\\s*(20\\d{2}))?\\b`, "i"));
+  const dayFirstDate = text.match(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:(?:of|od)\\s+)?(${monthPattern})(?:\\s+(?:(?:of|od)\\s+)?(20\\d{2}))?\\b`, "i"));
+  const monthFirstDate = text.match(new RegExp(`\\b(${monthPattern})\\s+(?:(?:of|od)\\s+)?(\\d{1,2})(?:st|nd|rd|th)?(?:\\s*,?\\s*(20\\d{2}))?\\b`, "i"));
   const dateMatch = dayFirstDate || monthFirstDate;
   const monthToken = dayFirstDate ? dayFirstDate[2] : monthFirstDate?.[1];
   const checkoutDayFromDate = dayFirstDate ? Number(dayFirstDate[1]) : monthFirstDate ? Number(monthFirstDate[2]) : null;
