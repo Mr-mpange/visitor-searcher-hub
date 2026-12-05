@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { canFallbackToGemini, explicitlyConfirmed, geminiFunctionResponseTurn, includesCalendarDate, isPaymentClaim, normalizePhone, selectAssistantProvider, validISODate } from "./logic.ts";
+import { resolveAfricaTalkingConfig, safePhoneSuffix, sendAfricaTalkingSms } from "./africastalking.ts";
 
 export type Channel = "whatsapp" | "sms";
 type ServiceType = "accommodation" | "ride" | "event_hall";
@@ -25,6 +26,19 @@ function requiredEnv(name: string): string {
   const value = Deno.env.get(name);
   if (!value) throw new Error(`Missing ${name}`);
   return value;
+}
+
+function sanitizeSmsText(value: string): string {
+  return value
+    .replace(/```[\s\S]*?```/g, "")
+    .replace(/^\s{0,3}#{1,6}\s*/gm, "")
+    .replace(/\*\*(.*?)\*\*/g, "$1")
+    .replace(/__(.*?)__/g, "$1")
+    .replace(/(?<!\*)\*([^*]+)\*(?!\*)/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/^\s*[-*]\s+/gm, "• ")
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, "$1: $2")
+    .trim();
 }
 
 function fillTemplateMarkers(value: unknown, message: string, phone: string): unknown {
@@ -271,11 +285,11 @@ export async function generateAssistantReply(supabase: ReturnType<typeof createA
   const history = Array.isArray(row?.history) ? row!.history.slice(-12) : [];
   state.recent_context = [...history, { role: "user", content: userText }].slice(-8);
   const now = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Dar_es_Salaam", dateStyle: "full" }).format(new Date());
-  const system = `You are SafariStay's bilingual English/Kiswahili booking assistant for Tanzania. Reply in the guest's language; understand mixed English/Swahili. Today in Africa/Dar_es_Salaam is ${now}. Be concise, warm, and SMS-friendly. Never invent listing facts, policies, availability, booking IDs, payment status, links, or prices. Use tools for live facts. Collect service, city, dates, guest count, and budget if provided; ask clear follow-up questions for missing required fields. Convert relative dates to YYYY-MM-DD in the stated Tanzania timezone. For weekday-only/relative dates, propose exact calendar dates and ask the guest to confirm before searching; if ambiguous, ask which dates and never guess. Use confirm_trip_dates only for their clear date confirmation. For accommodation, check-in/check-out and guests are required. Select by option number when the guest says 'the second room' or equivalent. Use update_trip to save new details, and search_options after dates and guests are known and confirmed. Answer inclusions only from returned amenities/data; if missing, say the listing does not specify and offer a staff handoff. After selection, use prepare_quote and present title, local dates, guests, total TSh, and recorded amenities/terms, then request explicit confirmation. Only invoke confirm_booking on a clear affirmative reply to the currently stored quote; backend enforces this. Never state paid/confirmed until booking_status shows verified state. If user claims payment or sends a screenshot, check status using the tool. Never cancel/change/refund directly; use ask_staff unless a supported policy/tool exists. Do not expose internal tool names or secrets.`;
+  const system = `You are SafariStay's bilingual English/Kiswahili booking assistant for Tanzania. Reply in the guest's language; understand mixed English/Swahili. Today in Africa/Dar_es_Salaam is ${now}. Be concise, warm, and SMS-friendly. Use plain text without Markdown or emojis. Keep SMS responses brief and avoid filler. Never invent listing facts, policies, availability, booking IDs, payment status, links, or prices. Use tools for live facts. Collect service, city, dates, guest count, and budget if provided; ask clear follow-up questions for missing required fields. Convert relative dates to YYYY-MM-DD in the stated Tanzania timezone. For weekday-only/relative dates, propose exact calendar dates and ask the guest to confirm before searching; if ambiguous, ask which dates and never guess. Use confirm_trip_dates only for their clear date confirmation. For accommodation, check-in/check-out and guests are required. Select by option number when the guest says 'the second room' or equivalent. Use update_trip to save new details, and search_options after dates and guests are known and confirmed. Answer inclusions only from returned amenities/data; if missing, say the listing does not specify and offer a staff handoff. After selection, use prepare_quote and present title, local dates, guests, total TSh, and recorded amenities/terms, then request explicit confirmation. Only invoke confirm_booking on a clear affirmative reply to the currently stored quote; backend enforces this. Never state paid/confirmed until booking_status shows verified state. If user claims payment or sends a screenshot, check status using the tool. Never cancel/change/refund directly; use ask_staff unless a supported policy/tool exists. Do not expose internal tool names or secrets.`;
   const input: Record<string, unknown>[] = [...history.map((item) => ({ type: "message", role: item.role, content: [{ type: item.role === "assistant" ? "output_text" : "input_text", text: String(item.content || "") }] })), { type: "message", role: "user", content: [{ type: "input_text", text: userText }] }];
   const openAiKey = Deno.env.get("OPENAI_API_KEY");
   const geminiKey = Deno.env.get("GEMINI_API_KEY");
-  const providerDeadline = Date.now() + 30_000;
+  const providerDeadline = Date.now() + 45_000;
   const requestSignal = (maxMs = 10_000) => {
     const remaining = providerDeadline - Date.now();
     if (remaining <= 0) throw new Error("AI request timed out");
@@ -286,7 +300,7 @@ export async function generateAssistantReply(supabase: ReturnType<typeof createA
   const model = Deno.env.get("OPENAI_MODEL") || "gpt-4.1-mini";
 
   async function finish(replyText: string): Promise<string> {
-    const reply = replyText.trim().slice(0, channel === "sms" ? 1200 : 4000) || "Samahani, sijaelewa. / Sorry, I didn’t understand. Please tell me your travel dates and destination.";
+    const reply = (channel === "sms" ? sanitizeSmsText(replyText) : replyText.trim()) || "Samahani, sijaelewa. / Sorry, I didn’t understand. Please tell me your travel dates and destination.";
     const clippedHistory = [...history, { role: "user", content: userText }, { role: "assistant", content: reply.replace(/https?:\/\/\S+/g, "[checkout link sent]") }].slice(-12);
     const savedState = { ...state };
     delete savedState.recent_context;
@@ -301,9 +315,12 @@ export async function generateAssistantReply(supabase: ReturnType<typeof createA
     for (let round = 0; round < 5; round++) {
       let payload: Record<string, unknown>;
       try {
-        const response = await fetch("https://api.openai.com/v1/responses", { method: "POST", signal: requestSignal(12_000), headers: { Authorization: `Bearer ${openAiKey}`, "Content-Type": "application/json" }, body: JSON.stringify({ model, instructions: system, input, tools: functionTools, tool_choice: "auto", store: false }) });
+        const requestStarted = Date.now();
+        console.info("AI request initiated", { provider: "openai", channel, model, round });
+        const response = await fetch("https://api.openai.com/v1/responses", { method: "POST", signal: requestSignal(18_000), headers: { Authorization: `Bearer ${openAiKey}`, "Content-Type": "application/json" }, body: JSON.stringify({ model, instructions: system, input, tools: functionTools, tool_choice: "auto", store: false, max_output_tokens: 450 }) });
         if (!response.ok) throw new Error(`OpenAI request failed with status ${response.status}`);
         payload = await response.json();
+        console.info("AI response completed", { provider: "openai", channel, elapsedMs: Date.now() - requestStarted, outputItems: Array.isArray(payload.output) ? payload.output.length : 0 });
       } catch (error) {
         if (canFallbackToGemini(round, executedTools, Boolean(geminiKey))) {
           console.error("OpenAI unavailable; using Gemini fallback", { code: error instanceof Error ? error.message.slice(0, 80) : "provider_error" });
@@ -343,7 +360,7 @@ export async function generateAssistantReply(supabase: ReturnType<typeof createA
     for (let attempt = 0; attempt < 2; attempt++) {
       let response: Response | undefined;
       try {
-        response = await fetch(url, { ...init, signal: requestSignal(10_000) });
+        response = await fetch(url, { ...init, signal: requestSignal(18_000) });
       } catch (error) {
         lastError = error;
       }
@@ -358,6 +375,8 @@ export async function generateAssistantReply(supabase: ReturnType<typeof createA
     throw new Error("Gemini request failed after transient retries");
   }
   for (let round = 0; round < 3; round++) {
+    const requestStarted = Date.now();
+    console.info("AI request initiated", { provider: "gemini", channel, model: geminiModel, round });
     const response = await requestGemini(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent`, {
       method: "POST",
       headers: { "x-goog-api-key": geminiKey!, "Content-Type": "application/json" },
@@ -366,10 +385,12 @@ export async function generateAssistantReply(supabase: ReturnType<typeof createA
         contents: geminiContents,
         tools: [{ functionDeclarations: geminiFunctionDeclarations() }],
         toolConfig: { functionCallingConfig: { mode: "AUTO" } },
+        generationConfig: { maxOutputTokens: 450 },
       }),
     });
     if (!response.ok) throw new Error(`Gemini request failed with status ${response.status}`);
     const payload = await response.json();
+    console.info("AI response completed", { provider: "gemini", channel, elapsedMs: Date.now() - requestStarted, candidates: Array.isArray(payload.candidates) ? payload.candidates.length : 0 });
     const candidate = payload?.candidates?.[0]?.content;
     if (!candidate || !Array.isArray(candidate.parts)) throw new Error("Gemini response is missing content");
     const functionCalls = candidate.parts.filter((part: Record<string, unknown>) => part.functionCall && typeof part.functionCall === "object");
@@ -391,7 +412,8 @@ export async function generateAssistantReply(supabase: ReturnType<typeof createA
 
 export async function sendReply(channel: Channel, phone: string, message: string, idempotencyKey: string, linkId?: string): Promise<void> {
   const supabase = createAdminClient();
-  const body = message.slice(0, channel === "sms" ? 1200 : 4000);
+  const normalizedPhone = normalizePhone(phone);
+  const body = channel === "sms" ? sanitizeSmsText(message) : message.slice(0, 4000);
   const { data: created, error } = await supabase.from("booking_assistant_outbox").upsert({ channel, idempotency_key: idempotencyKey, customer_phone: phone, body, delivery_status: "queued", attempt_count: 1 }, { onConflict: "idempotency_key", ignoreDuplicates: true }).select("id,delivery_status,provider_message_id,last_error_code,attempt_count,body").maybeSingle();
   if (error) throw error;
   let outbox = created;
@@ -425,17 +447,23 @@ export async function sendReply(channel: Channel, phone: string, message: string
       if (!response.ok) throw new Error(`Ghala send failed (${response.status})`);
       await supabase.from("booking_assistant_outbox").update({ provider_message_id: payload.id, delivery_status: payload.status || "SENT", updated_at: new Date().toISOString() }).eq("id", outbox.id);
     } else {
-      const username = Deno.env.get("AT_USERNAME") || "sandbox";
-      const endpoint = username === "sandbox" ? "https://api.sandbox.africastalking.com/version1/messaging" : "https://api.africastalking.com/version1/messaging";
-      const fields = new URLSearchParams({ username, to: phone, message: message.slice(0, 1200) });
-      if (linkId && linkId.length < 200) fields.set("linkId", linkId);
-      const senderId = Deno.env.get("AT_SHORTCODE");
-      if (senderId) fields.set("from", senderId);
-      const result = await fetch(endpoint, { method: "POST", headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded", apiKey: requiredEnv("AT_API_KEY") }, body: fields });
-      const payload = await result.json().catch(() => ({}));
-      const recipient = payload?.SMSMessageData?.Recipients?.[0];
-      if (!result.ok || ![100, 101, 102].includes(Number(recipient?.statusCode))) throw new Error(`Africa's Talking rejected SMS (${result.status})`);
-      await supabase.from("booking_assistant_outbox").update({ provider_message_id: recipient.messageId, delivery_status: recipient.status || "queued", updated_at: new Date().toISOString() }).eq("id", outbox.id);
+      const config = resolveAfricaTalkingConfig((name) => Deno.env.get(name));
+      console.info("Outgoing Africa's Talking SMS initiated", { phoneSuffix: safePhoneSuffix(normalizedPhone), senderMode: config.senderMode, senderUsed: config.sender, environment: config.environment, messageLength: body.length, outboxId: outbox.id });
+      const result = await sendAfricaTalkingSms(config, normalizedPhone, body, linkId);
+      console.info("Africa's Talking SMS API response", { outboxId: outbox.id, accepted: result.accepted, statusCode: result.statusCode, status: result.status || "unknown", messageId: result.messageId, responseMessage: result.responseMessage });
+      if (!result.accepted) throw new Error(`Africa's Talking rejected SMS (status ${result.statusCode || "unknown"})`);
+      const deliveryStatus = result.statusCode === 101 ? "sent" : result.statusCode === 102 ? "queued" : "processed";
+      const { error: updateError } = await supabase.from("booking_assistant_outbox").update({ provider_message_id: result.messageId, delivery_status: deliveryStatus, last_error_code: null, updated_at: new Date().toISOString() }).eq("id", outbox.id);
+      if (updateError) throw updateError;
+      if (result.messageId) {
+        const { data: earlyReport } = await supabase.from("booking_assistant_delivery_reports").select("status,failure_reason").eq("provider_message_id", result.messageId).maybeSingle();
+        if (earlyReport) {
+          const normalizedStatus = normalizeDeliveryStatus(String(earlyReport.status || ""));
+          await supabase.from("booking_assistant_outbox").update({ delivery_status: normalizedStatus, last_error_code: normalizedStatus === "failed" ? earlyReport.failure_reason : null, updated_at: new Date().toISOString() }).eq("id", outbox.id);
+          console.info("Applied early Africa's Talking delivery report", { outboxId: outbox.id, messageId: result.messageId, normalizedStatus });
+        }
+      }
+      console.info("Africa's Talking SMS accepted; delivery report pending", { outboxId: outbox.id, messageId: result.messageId, deliveryStatus });
     }
   } catch (error) {
     await supabase.from("booking_assistant_outbox").update({ delivery_status: "failed", last_error_code: error instanceof Error ? error.message.slice(0, 120) : "send_failed", updated_at: new Date().toISOString() }).eq("id", outbox.id);
@@ -656,5 +684,6 @@ export async function processGuestMessage(channel: Channel, rawPhone: string, te
       }
     }
   }
+  console.info("Guest assistant response ready", { channel, deliveryId, responseLength: reply?.length || 0 });
   await sendReply(channel, phone, reply || "Samahani, huduma ya mazungumzo haipatikani kwa sasa. Tuma HELP, STATUS, au PAY.", `${channel}-${deliveryId}`, linkId);
 }

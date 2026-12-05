@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { Resend } from "npm:resend@2.0.0";
+import { resolveAfricaTalkingConfig, safePhoneSuffix, sendAfricaTalkingSms } from "../_shared/africastalking.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -61,9 +62,7 @@ serve(async (req) => {
     } = body;
 
     // Get API keys from secrets
-    const atApiKey = Deno.env.get('AT_API_KEY');
-    const atUsername = Deno.env.get('AT_USERNAME') || 'sandbox';
-    const atShortcode = Deno.env.get('AT_SHORTCODE');
+    const atConfigured = Boolean(Deno.env.get('AFRICASTALKING_API_KEY') || Deno.env.get('AT_API_KEY'));
     const resendApiKey = Deno.env.get('RESEND_API_KEY');
 
     const results = {
@@ -173,11 +172,7 @@ serve(async (req) => {
     `;
 
     // Send SMS via Africa's Talking
-    if (atApiKey && (customerPhone || providerPhone)) {
-      const atUrl = atUsername === 'sandbox' 
-        ? 'https://api.sandbox.africastalking.com/version1/messaging'
-        : 'https://api.africastalking.com/version1/messaging';
-
+    if (atConfigured && (customerPhone || providerPhone)) {
       const recipients = [
         { phone: customerPhone, isProvider: false },
         { phone: providerPhone, isProvider: true }
@@ -185,38 +180,23 @@ serve(async (req) => {
 
       for (const recipient of recipients) {
         try {
-          const response = await fetch(atUrl, {
-            method: 'POST',
-            headers: {
-              'Accept': 'application/json',
-              'Content-Type': 'application/x-www-form-urlencoded',
-              'apiKey': atApiKey,
-            },
-            body: new URLSearchParams({
-              username: atUsername,
-              to: recipient.phone!,
-              message: recipient.isProvider ? providerSmsMessage : smsMessage,
-              ...(atShortcode ? { from: atShortcode } : {})
-            }),
-          });
-
-          const result = await response.json();
-          console.log('SMS provider response received');
-          const recipients = result?.SMSMessageData?.Recipients || [];
-          const accepted = response.ok && recipients.some((entry: { statusCode?: number | string }) => [100, 101, 102].includes(Number(entry.statusCode)));
-          if (accepted) {
+          const config = resolveAfricaTalkingConfig((name) => Deno.env.get(name));
+          console.info("Booking notification SMS initiated", { phoneSuffix: safePhoneSuffix(recipient.phone!), senderMode: config.senderMode, senderUsed: config.sender, environment: config.environment, recipientRole: recipient.isProvider ? "provider" : "customer" });
+          const result = await sendAfricaTalkingSms(config, recipient.phone!, recipient.isProvider ? providerSmsMessage : smsMessage);
+          console.info("Booking notification Africa's Talking response", { phoneSuffix: safePhoneSuffix(recipient.phone!), accepted: result.accepted, statusCode: result.statusCode, status: result.status || "unknown", messageId: result.messageId, responseMessage: result.responseMessage });
+          if (result.accepted) {
             results.sms.sent = true;
-            results.sms.message = 'SMS accepted for delivery by Africa\'s Talking';
+            results.sms.message = 'SMS accepted by Africa\'s Talking; delivery report pending';
           } else {
-            console.error('SMS was not accepted by Africa\'s Talking');
-            results.sms.message = result?.SMSMessageData?.Message || 'SMS was rejected by Africa\'s Talking';
+            console.error("Booking notification SMS rejected by Africa's Talking", { statusCode: result.statusCode, message: result.responseMessage });
+            results.sms.message = result.responseMessage || `SMS was rejected by Africa's Talking (status ${result.statusCode || "unknown"})`;
           }
         } catch (smsError) {
-          console.error(`Failed to send SMS to ${recipient.phone}:`, smsError);
+          console.error("Failed to send booking notification SMS", { phoneSuffix: safePhoneSuffix(recipient.phone!), code: smsError instanceof Error ? smsError.message.slice(0, 120) : "send_failed" });
         }
       }
     } else {
-      results.sms.message = 'SMS not configured (AT_API_KEY not set)';
+      results.sms.message = 'SMS not configured (AFRICASTALKING_API_KEY not set)';
       console.log('SMS notification skipped - API key not configured');
     }
 

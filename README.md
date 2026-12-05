@@ -134,11 +134,16 @@ VITE_USSD_CODE=
 For the Edge Functions, set these in Supabase project secrets (never in browser variables):
 - `SNIPPE_API_KEY` — payment provider key
 - `SNIPPE_WEBHOOK_SECRET` — Snippe webhook signing key from the Snippe dashboard
-- `AT_API_KEY` and `AT_USERNAME` — Africa's Talking SMS and voice API credentials
-- `AT_SHORTCODE` — optional SMS sender ID/shortcode
+- `AFRICASTALKING_API_KEY` and `AFRICASTALKING_USERNAME` — Africa's Talking application credentials (`sandbox` username in Sandbox)
+- `AFRICASTALKING_ENVIRONMENT` — `sandbox` or `production`; selects the matching API endpoint
+- `AFRICASTALKING_SHORTCODE` — registered shortcode for two-way conversational SMS
+- `AFRICASTALKING_SENDER_ID` — registered alphanumeric sender ID for branded outbound SMS
+- `SMS_SENDER_MODE` — `shortcode` for reply-capable conversations or `sender_id` for branded outbound traffic; never silently falls back between them
+- `AT_API_KEY`, `AT_USERNAME`, and `AT_SHORTCODE` — legacy aliases still accepted during migration
 - `AT_PHONE_NUMBER` — Africa's Talking voice number used as the outbound caller ID
 - `AT_USSD_TOKEN` — long random token used to protect the public USSD callback URL
 - `AT_SMS_CALLBACK_TOKEN` — strong random token for the Africa's Talking SMS callback URL
+- `AT_SMS_DELIVERY_TOKEN` — optional distinct token for Africa's Talking delivery reports (defaults to `AT_SMS_CALLBACK_TOKEN`)
 - `AT_SMS_KEYWORD` — optional reserved shortcode keyword stripped from the start of incoming messages
 - `GHALA_ACCESS_TOKEN` — Ghala connected WhatsApp number access token
 - `GHALA_WEBHOOK_SECRET` — one-time secret shown when creating Ghala event subscription
@@ -158,13 +163,16 @@ npx supabase@latest db push --project-ref wawsexujzlvmalrotksu
 npx supabase@latest functions deploy ussd-handler --project-ref wawsexujzlvmalrotksu
 npx supabase@latest functions deploy ghala-webhook --project-ref wawsexujzlvmalrotksu
 npx supabase@latest functions deploy sms-inbound --project-ref wawsexujzlvmalrotksu
+npx supabase@latest functions deploy sms-delivery-report --project-ref wawsexujzlvmalrotksu
 npx supabase@latest functions deploy snippe-webhook --project-ref wawsexujzlvmalrotksu
 npx supabase@latest functions deploy create-payment-session --project-ref wawsexujzlvmalrotksu
 npx supabase@latest functions deploy send-booking-notification --project-ref wawsexujzlvmalrotksu
 npx supabase@latest functions deploy post-booking-call --project-ref wawsexujzlvmalrotksu
 ```
 
-Set Africa's Talking SMS Incoming Messages callback to `https://wawsexujzlvmalrotksu.supabase.co/functions/v1/sms-inbound?token=<AT_SMS_CALLBACK_TOKEN>`. Incoming SMS keeps the direct `HELP`, `STATUS`, and `PAY` commands and routes other text through the same AI booking tools as WhatsApp. The sender's normalized phone number is the owner key across both channels; when multiple bookings exist, commands require the booking reference.
+Set Africa's Talking SMS Incoming Messages callback to `https://wawsexujzlvmalrotksu.supabase.co/functions/v1/sms-inbound?token=<AT_SMS_CALLBACK_TOKEN>`. Set the SMS Delivery Reports callback to `https://wawsexujzlvmalrotksu.supabase.co/functions/v1/sms-delivery-report?token=<AT_SMS_DELIVERY_TOKEN>` (or reuse the inbound token). Incoming callbacks accept form-encoded and JSON fields including `from`, `to`, `text`, `id`, and `date`, validate/normalize the originating phone, deduplicate by provider ID, acknowledge promptly, and process AI/replies in the Supabase Edge Runtime background task. SMS outbox records use the inbound provider ID as an idempotency key, preventing duplicate replies when callbacks retry. The sender's normalized phone number is the owner key across channels; when multiple bookings exist, commands require a booking reference.
+
+Africa's Talking's REST `version1/messaging` endpoint accepts `from` as a registered shortcode or alphanumeric sender ID. `SMS_SENDER_MODE=shortcode` selects `AFRICASTALKING_SHORTCODE`; `SMS_SENDER_MODE=sender_id` selects `AFRICASTALKING_SENDER_ID` and fails closed if it is not set or rejected. Shortcodes support two-way messages; sender IDs require approval per country/operator and are generally one-way. The Sandbox uses its simulator and test resources; it does not prove that a Tanzania sender ID is registered or will display on a handset. Keep Sandbox credentials with `AFRICASTALKING_ENVIRONMENT=sandbox` and username `sandbox`; use the production app username, production API key, approved sender, and `production` environment only for live traffic. The REST send response indicates `Processed`, `Sent`, or `Queued` acceptance; only the asynchronous delivery report can confirm `Success`/delivered or report a failure.
 
 For WhatsApp, enable API access for the connected Ghala number. In Ghala Dashboard → Developer → Events, add `https://wawsexujzlvmalrotksu.supabase.co/functions/v1/ghala-webhook`, subscribe to `message.received` and `message.status`, and save the secret as `GHALA_WEBHOOK_SECRET` immediately (Ghala only displays it once). Turn off Ghala's dashboard AI Auto-Reply/agent for this number so this assistant is its only automated responder. Event subscriptions are additive and keep the Ghala inbox working; do not configure a WhatsApp callback override. Text replies require an open 24-hour WhatsApp window; create and approve a utility booking update template in both needed languages and configure its exact name, locale, and components for proactive confirmations outside that window.
 

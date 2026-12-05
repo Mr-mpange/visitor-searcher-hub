@@ -9,6 +9,9 @@ verify_jwt = false
 [functions.sms-inbound]
 verify_jwt = false
 
+[functions.sms-delivery-report]
+verify_jwt = false
+
 [functions.create-payment-session]
 verify_jwt = false
 

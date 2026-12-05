@@ -1,7 +1,39 @@
 import { describe, expect, it } from "vitest";
 import { canFallbackToGemini, constantTimeHexEqual, explicitlyConfirmed, extractGhalaInbound, formatProviderFailure, geminiFunctionResponseTurn, includesCalendarDate, isPaymentClaim, normalizePhone, selectAssistantProvider, validISODate, verifyGhalaSignature } from "../../supabase/functions/_shared/logic";
+import { normalizeDeliveryStatus, resolveAfricaTalkingConfig, safePhoneSuffix } from "../../supabase/functions/_shared/africastalking";
 
 describe("booking assistant input validation", () => {
+  it("selects an explicit Africa's Talking environment and sender mode without fallback", () => {
+    const sandbox = {
+      AFRICASTALKING_USERNAME: "sandbox",
+      AFRICASTALKING_API_KEY: "server-key",
+      AFRICASTALKING_ENVIRONMENT: "sandbox",
+      AFRICASTALKING_SHORTCODE: "12345",
+      AFRICASTALKING_SENDER_ID: "SafariStay",
+      SMS_SENDER_MODE: "sender_id",
+    } as Record<string, string>;
+    const config = resolveAfricaTalkingConfig((name) => sandbox[name]);
+    expect(config.endpoint).toBe("https://api.sandbox.africastalking.com/version1/messaging");
+    expect(config.senderMode).toBe("sender_id");
+    expect(config.sender).toBe("SafariStay");
+    expect(() => resolveAfricaTalkingConfig((name) => ({ ...sandbox, AFRICASTALKING_SENDER_ID: "", AT_SHORTCODE: "12345" }[name]))).toThrow(/AFRICASTALKING_SENDER_ID/);
+  });
+
+  it("uses shortcode mode for two-way replies and rejects conflicting production credentials", () => {
+    const env = { AFRICASTALKING_USERNAME: "sandbox", AFRICASTALKING_API_KEY: "key", AFRICASTALKING_SHORTCODE: "12345", SMS_SENDER_MODE: "shortcode" };
+    expect(resolveAfricaTalkingConfig((name) => env[name as keyof typeof env]).sender).toBe("12345");
+    expect(() => resolveAfricaTalkingConfig((name) => ({ AFRICASTALKING_USERNAME: "sandbox", AFRICASTALKING_API_KEY: "key", AFRICASTALKING_ENVIRONMENT: "production", AFRICASTALKING_SHORTCODE: "12345" }[name as keyof typeof env]))).toThrow(/production application username/);
+  });
+
+  it("normalizes delivery reports distinctly from API acceptance", () => {
+    expect(normalizeDeliveryStatus("Success")).toBe("delivered");
+    expect(normalizeDeliveryStatus("Failed")).toBe("failed");
+    expect(normalizeDeliveryStatus("Sent")).toBe("sent");
+    expect(normalizeDeliveryStatus("Queued")).toBe("queued");
+    expect(normalizeDeliveryStatus("Processing")).toBe("unknown");
+    expect(safePhoneSuffix("+255683859574")).toBe("9574");
+  });
+
   it("normalizes Tanzanian numbers consistently across SMS and WhatsApp", () => {
     expect(normalizePhone("0683859574")).toBe("+255683859574");
     expect(normalizePhone("255683859574")).toBe("+255683859574");
