@@ -275,6 +275,12 @@ export async function generateAssistantReply(supabase: ReturnType<typeof createA
   const input: Record<string, unknown>[] = [...history.map((item) => ({ type: "message", role: item.role, content: [{ type: item.role === "assistant" ? "output_text" : "input_text", text: String(item.content || "") }] })), { type: "message", role: "user", content: [{ type: "input_text", text: userText }] }];
   const openAiKey = Deno.env.get("OPENAI_API_KEY");
   const geminiKey = Deno.env.get("GEMINI_API_KEY");
+  const providerDeadline = Date.now() + 30_000;
+  const requestSignal = (maxMs = 10_000) => {
+    const remaining = providerDeadline - Date.now();
+    if (remaining <= 0) throw new Error("AI request timed out");
+    return AbortSignal.timeout(Math.min(maxMs, remaining));
+  };
   const initialProvider = selectAssistantProvider(Boolean(openAiKey), Boolean(geminiKey));
   if (initialProvider === "none") return "SafariStay: Msaada wa AI haujapangwa bado. Tuma HELP, STATUS, au PAY / AI is not configured yet. You can still text HELP, STATUS, or PAY.";
   const model = Deno.env.get("OPENAI_MODEL") || "gpt-4.1-mini";
@@ -295,7 +301,7 @@ export async function generateAssistantReply(supabase: ReturnType<typeof createA
     for (let round = 0; round < 5; round++) {
       let payload: Record<string, unknown>;
       try {
-        const response = await fetch("https://api.openai.com/v1/responses", { method: "POST", headers: { Authorization: `Bearer ${openAiKey}`, "Content-Type": "application/json" }, body: JSON.stringify({ model, instructions: system, input, tools: functionTools, tool_choice: "auto", store: false }) });
+        const response = await fetch("https://api.openai.com/v1/responses", { method: "POST", signal: requestSignal(12_000), headers: { Authorization: `Bearer ${openAiKey}`, "Content-Type": "application/json" }, body: JSON.stringify({ model, instructions: system, input, tools: functionTools, tool_choice: "auto", store: false }) });
         if (!response.ok) throw new Error(`OpenAI request failed with status ${response.status}`);
         payload = await response.json();
       } catch (error) {
@@ -334,24 +340,24 @@ export async function generateAssistantReply(supabase: ReturnType<typeof createA
   ];
   async function requestGemini(url: string, init: RequestInit): Promise<Response> {
     let lastError: unknown;
-    for (let attempt = 0; attempt < 4; attempt++) {
+    for (let attempt = 0; attempt < 2; attempt++) {
       let response: Response | undefined;
       try {
-        response = await fetch(url, init);
+        response = await fetch(url, { ...init, signal: requestSignal(10_000) });
       } catch (error) {
         lastError = error;
       }
-      if (response && (!([408, 429, 500, 502, 503, 504].includes(response.status)) || attempt === 3)) return response;
-      if (attempt === 3) break;
+      if (response && (!([408, 429, 500, 502, 503, 504].includes(response.status)) || attempt === 1)) return response;
+      if (attempt === 1) break;
       const retryAfterSeconds = response ? Number(response.headers.get("retry-after")) : 0;
-      const backoffMs = Math.min(8000, 1000 * (2 ** attempt));
-      const delayMs = Math.max(backoffMs, Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0 ? Math.min(8000, retryAfterSeconds * 1000) : 0);
-      await new Promise((resolve) => setTimeout(resolve, delayMs + Math.floor(Math.random() * 300)));
+      const delayMs = Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0 ? Math.min(1000, retryAfterSeconds * 1000) : 500;
+      if (providerDeadline - Date.now() < delayMs + 1000) break;
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
     if (lastError instanceof Error) throw lastError;
     throw new Error("Gemini request failed after transient retries");
   }
-  for (let round = 0; round < 5; round++) {
+  for (let round = 0; round < 3; round++) {
     const response = await requestGemini(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent`, {
       method: "POST",
       headers: { "x-goog-api-key": geminiKey!, "Content-Type": "application/json" },

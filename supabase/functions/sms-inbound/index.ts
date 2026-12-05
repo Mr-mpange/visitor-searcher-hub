@@ -29,10 +29,17 @@ serve(async (req) => {
     const eventId = String(incoming.id || fallbackId).slice(0, 200);
     const { error: insertError } = await supabase.from("booking_assistant_events").insert({ provider: "africas_talking", delivery_id: eventId, customer_phone: sender, event_type: "sms.inbound", status: "processing" });
     if (insertError?.code === "23505") {
-      const { data: prior } = await supabase.from("booking_assistant_events").select("status").eq("provider", "africas_talking").eq("delivery_id", eventId).maybeSingle();
-      if (prior?.status !== "failed") return new Response("OK", { status: 200 });
-      const { data: claimed } = await supabase.from("booking_assistant_events").update({ status: "processing", error_code: null }).eq("provider", "africas_talking").eq("delivery_id", eventId).eq("status", "failed").select("id").maybeSingle();
-      if (!claimed) return new Response("OK", { status: 200 });
+      const { data: prior } = await supabase.from("booking_assistant_events").select("status,created_at").eq("provider", "africas_talking").eq("delivery_id", eventId).maybeSingle();
+      if (prior?.status === "processing" && Date.now() - Date.parse(prior.created_at) > 30_000) {
+        const staleBefore = new Date(Date.now() - 30_000).toISOString();
+        const { data: claimed } = await supabase.from("booking_assistant_events").update({ created_at: new Date().toISOString(), error_code: null }).eq("provider", "africas_talking").eq("delivery_id", eventId).eq("status", "processing").lt("created_at", staleBefore).select("id").maybeSingle();
+        if (!claimed) return new Response("OK", { status: 200 });
+      } else if (prior?.status === "failed") {
+        const { data: claimed } = await supabase.from("booking_assistant_events").update({ status: "processing", created_at: new Date().toISOString(), error_code: null }).eq("provider", "africas_talking").eq("delivery_id", eventId).eq("status", "failed").select("id").maybeSingle();
+        if (!claimed) return new Response("OK", { status: 200 });
+      } else {
+        return new Response("OK", { status: 200 });
+      }
     }
     if (insertError && insertError.code !== "23505") throw insertError;
 
