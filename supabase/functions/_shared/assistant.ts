@@ -497,7 +497,8 @@ async function continueAccommodationSearchFromReply(
   const savedState = (conversation?.state || {}) as Context & { awaiting_checkout_clarification?: boolean; awaiting_guest_count?: boolean; requested_duration_days?: number; candidate_checkout?: string; pending_guest_count?: number };
   const lastAssistantText = [...history].reverse().find((item) => item.role === "assistant")?.content || "";
   const activeRequest = savedState.request || {};
-  if (/no accommodation is available|no available accommodation matched/i.test(String(lastAssistantText))
+  const explicitNewCheckIn = /\b(?:check[ -]?in|arrival date|start date)\b/i.test(text);
+  if ((/no accommodation is available|no available accommodation matched/i.test(String(lastAssistantText)) || explicitNewCheckIn)
     && activeRequest.service_type === "accommodation" && typeof activeRequest.check_in === "string" && typeof activeRequest.check_out === "string" && Number(activeRequest.guests) > 0) {
     const currentYear = new Intl.DateTimeFormat("en", { timeZone: "Africa/Dar_es_Salaam", year: "numeric" }).format(new Date());
     let nextCheckIn = parseCalendarDate(text, currentYear);
@@ -574,6 +575,14 @@ async function continueAccommodationSearchFromReply(
   const checkIn = validISODate(stateCheckIn) ? stateCheckIn : historyCheckIn || "";
   if (!checkIn) return null;
   if (!validISODate(checkIn) || checkIn < currentTzDate()) return null;
+
+  if (/^\s*\d{1,2}\s*$/.test(text) && !savedState.awaiting_checkout_clarification) {
+    const reply = `Is ${Number(text.trim())} your check-in or checkout day? Please send both dates and guests, for example: check-in 12 Jan, checkout 16 Jan, 5 guests.`;
+    const state = { ...savedState, request: { ...(savedState.request || {}), service_type: "accommodation", check_in: checkIn }, awaiting_stay_details: true };
+    const { error: saveError } = await supabase.from("booking_assistant_conversations").upsert({ customer_phone: phone, channel, state, history: [...history, { role: "user", content: text }, { role: "assistant", content: reply }].slice(-12), last_inbound_at: new Date().toISOString(), updated_at: new Date().toISOString() }, { onConflict: "customer_phone,channel" });
+    if (saveError) throw saveError;
+    return reply;
+  }
 
   const parsed = parseStayFollowup(text);
   const duration = parsed.duration || 0;
