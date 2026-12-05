@@ -42,13 +42,12 @@ serve(async (req) => {
       await supabase.from("booking_assistant_events").update({ status: "processed", processed_at: new Date().toISOString() }).eq("provider", "africas_talking").eq("delivery_id", eventId);
     } catch (error) {
       await supabase.from("booking_assistant_events").update({ status: "failed", error_code: error instanceof Error ? error.message.slice(0, 100) : "handler_error" }).eq("provider", "africas_talking").eq("delivery_id", eventId);
-      console.error("SMS assistant event failed", { eventId });
-      // Return 200 to avoid Africa's Talking retrying an event after its reply was already accepted.
+      throw error;
     }
     })();
-    const edge = (globalThis as typeof globalThis & { EdgeRuntime?: { waitUntil?: (promise: Promise<unknown>) => void } }).EdgeRuntime;
-    if (edge?.waitUntil) edge.waitUntil(work);
-    else await work;
+    // Complete the reply before acknowledging Africa's Talking. The event is
+    // idempotent, so a provider retry after a timeout cannot duplicate a send.
+    await work;
     return new Response("OK", { status: 200 });
   } catch (error) {
     console.error("SMS webhook failed", { message: error instanceof Error ? error.message.slice(0, 100) : "handler_error" });
